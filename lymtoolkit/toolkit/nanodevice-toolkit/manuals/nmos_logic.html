@@ -1,8 +1,8 @@
 <!doctype html><html lang="zh"><meta charset="utf-8"><title>LabPDK nMOS Logic</title>
 <style>body{font:16px system-ui;max-width:960px;margin:40px auto;line-height:1.7}table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:8px}</style>
-<h1>LabPDK 横向 nMOS 逻辑模块</h1>
+<h1>LabPDK 电阻负载 nMOS 兼容结构</h1>
 <p><b>新版：</b>NMOS 与 CMOS 现各提供九个独立 Function，组合门同时提供正反输出，外围统一上 VCC、下 GND、左输入、右输出。
-请查看<a href="mos_logic.html">完整逻辑模块手册</a>。下文保留原 NMOS 电路与紧凑 DFF 的实现说明。</p>
+请查看<a href="mos_logic.html">完整逻辑模块手册</a>。全部 NMOS 默认已改用 G=D=VCC 的增强型晶体管负载，有效驱动／负载比默认 4；驱动 W/L 保持 10/4 µm。<b>下文仅说明 Load Type 选择 Ungated channel meander resistor 后的原有电阻负载与紧凑 DFF 兼容实现。</b></p>
 <p>Tools → NanoDevice → NanoDevice GUI：nMOS Inverter、nMOS NAND - 2 FET、nMOS D Flip-Flop。
 三个模块均使用 Regenerate（重新生成）按钮。切换模块、修改参数或图层显示不实时计算；
 点击按钮后更新版图预览，编辑期间保留上一张预览。检查后 Insert 按当前参数插入 PCell；插入后选中实例按 Q 修改参数并重建。

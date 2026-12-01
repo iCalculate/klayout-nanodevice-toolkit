@@ -14,6 +14,7 @@ for node in tree.body:
     if isinstance(node,ast.FunctionDef) and node.name in ('verify_metal_connectivity','verify_routing_clearance'):
         exec(compile(ast.Module(body=[node],type_ignores=[]),'geometry_checks','exec'))
 defaults={p.key:p.default for p in logic_parameters('dff') if p.key!='cell_name'}
+defaults['load_type']='resistor'  # Explicit legacy film-load geometry.
 assert defaults['stage_gap']==0.
 for gap in (1.5,2.,2.5):
     layout=pya.Layout();layout.dbu=.001

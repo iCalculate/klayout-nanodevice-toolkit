@@ -104,7 +104,11 @@ for tool in gui.MOS_LOGIC_TOOLS:
         painter.end()
         assert image.save(os.path.join(out,tool.key+".png"))
         metrics.append(dict(key=tool.key,bbox_um=[cell.dbbox().left,cell.dbbox().bottom,cell.dbbox().right,cell.dbbox().top],
-                            transistor_count=len(device.mos),load_count=len(device.resistors),
+                            transistor_count=len(device.mos),driver_count=sum(m.role == "driver" for m in device.mos),
+                            load_count=len(device.resistors)+sum(m.role == "load" for m in device.mos),
+                            load_type=getattr(device,"load_type",None),load_ratio=getattr(device,"load_ratio",None),
+                            load_width_ratio=getattr(device,"load_width_ratio",None),
+                            load_sizing=device.load_sizing,
                             routing=device.routing_stats,quality=quality,profile=device.selected_profile,
                             refinement=device.route_refinement,
                             seconds=round(time.time()-started,2)))
@@ -115,7 +119,12 @@ for tool in gui.MOS_LOGIC_TOOLS:
         failures.append((tool.key,repr(exc)))
         print("FAIL",tool.key,repr(exc),flush=True)
 
-with open(os.path.join(out,"metrics_"+"_".join(sorted(families))+".json"),"w",encoding="utf-8") as handle:
-    json.dump(metrics,handle,indent=2)
+metrics_path = os.path.join(out,"metrics_"+"_".join(sorted(families))+".json")
+saved_metrics = list(metrics)
+if keys and os.path.isfile(metrics_path):
+    with open(metrics_path,encoding="utf-8") as handle:
+        saved_metrics.extend(m for m in json.load(handle) if m["key"] not in keys)
+with open(metrics_path,"w",encoding="utf-8") as handle:
+    json.dump(saved_metrics,handle,indent=2)
 assert not failures, failures
 print("PASS",len(metrics),"logic functions: geometry, physical spacing, editable PCells, rotation, previews",flush=True)

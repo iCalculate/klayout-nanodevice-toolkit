@@ -28,6 +28,7 @@ class Transistor:
     drain: str
     gate: str
     source: str
+    role: str = "driver"
 
 
 @dataclass(frozen=True)
@@ -41,13 +42,18 @@ class Circuit:
     def ports(self):
         return self.inputs + self.outputs + ("VDD", "VSS")
 
-    def netlist(self, family):
+    def netlist(self, family, load_type="diode_nmos"):
         if family not in ("nmos", "cmos"):
             raise ValueError("Logic family must be nmos or cmos")
+        if load_type not in ("diode_nmos", "resistor"):
+            raise ValueError("Load type must be diode_nmos or resistor")
         mos, loads = [], []
         for stage in self.stages:
             if family == "nmos":
-                loads.append(("R_" + stage.name, "VDD", stage.output))
+                if load_type == "resistor":
+                    loads.append(("R_" + stage.name, "VDD", stage.output))
+                else:
+                    mos.append(Transistor(stage.name + "_LOAD", "n", "VDD", "VDD", stage.output, "load"))
             for polarity in (("n",) if family == "nmos" else ("n", "p")):
                 supply = "VSS" if polarity == "n" else "VDD"
                 series = stage.operation == ("NAND" if polarity == "n" else "NOR")

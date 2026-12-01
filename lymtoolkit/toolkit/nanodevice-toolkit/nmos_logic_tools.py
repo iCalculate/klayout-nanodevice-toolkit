@@ -1,4 +1,4 @@
-"""GUI entries for resistor-load nMOS logic."""
+"""GUI entries for nMOS logic with active or film loads."""
 import os
 
 import pya
@@ -53,6 +53,9 @@ def _draw_layer_legend(scene, device, shape_to_paths, draw_path, palette, dbu):
         ("structure_region", "6/0  Core boundary (annotation only)" if device.export_annotations else "Core boundary - preview only / no mask"),
         ("labels", "6/0  Text labels (annotation only)" if device.export_annotations else "Text labels - preview only / no mask"),
     ]
+    if getattr(device,"load_type","resistor") == "diode_nmos":
+        entries = [(role,text) for role,text in entries if role != "resistor"]
+        entries[0] = ("channel", f"13/0  N-type drivers + G=D load transistors (ratio {device.load_ratio:g})")
     if device.show_pad_markers:
         entries.append(("pads", "41/0  Optional pad marker"))
     if not device.show_core_outline:
@@ -145,6 +148,24 @@ def logic_parameters(kind):
     ])
     params.append(ParameterSpec("stack_base", "LabPDK 11-19 Layer Group", "Stack", "Process Layers", 11,
                                 kind="choice", choices=[("Gate11 / Diel12 / N13 / Contact15", 11)],read_only=True))
+    # Append new keys to preserve parameter positions in saved legacy PCells.
+    params.extend([
+        ParameterSpec("load_type","Load Type","Load","nMOS Load","diode_nmos",kind="choice",
+                      choices=[("Enhancement nMOS: G=D=VCC (default)","diode_nmos"),
+                               ("Ungated channel meander resistor","resistor")]),
+        ParameterSpec("load_ratio","Effective Drive / Load Ratio","Bd/Bl","nMOS Load",4.,
+                      minimum=1.,maximum=1000.,visible_if={"load_type":"diode_nmos"},
+                      tooltip="beta_D,eff / beta_L, assuming the same N material. Drivers keep their W/L. Load width is fixed by its separate width fraction; only load length is derived from this ratio. NAND stacks are compensated; NOR assumes one branch on. Default 4."),
+        ParameterSpec("load_width_ratio","Load Width / Driver Width","Wl/Wd","nMOS Load",.5,
+                      minimum=.001,maximum=10.,visible_if={"load_type":"diode_nmos"},
+                      tooltip="Independent load-width fraction. Default 0.5 gives Wload = Wdriver / 2. Lload is derived to meet the effective drive/load ratio. Values too narrow for wires/openings are rejected rather than silently changing this fraction."),
+        ParameterSpec("load_overlay_margin","Load Opening Overlay Margin","Overlay","nMOS Load",2.,
+                      minimum=0.,maximum=100.,suffix=" um",visible_if={"load_type":"diode_nmos"},
+                      tooltip="G extends directly into D. The opening stays clear of semiconductor and enclosed by both D contact and gate for this overlay error, plus the normal enclosure. Default 2 um."),
+    ])
+    for spec in params:
+        if spec.key.startswith("resistor_"):
+            spec.visible_if = {"load_type":"resistor"}
     return params
 
 

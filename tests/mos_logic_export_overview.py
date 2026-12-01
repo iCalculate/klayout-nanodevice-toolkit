@@ -59,9 +59,19 @@ with open(os.path.join(out,"manifest.json"),"w",encoding="utf-8") as handle:
     json.dump(dict(function_count=18,modules=manifest),handle,indent=2)
 bundle = os.path.join(out,"mos_logic_modules.zip")
 with zipfile.ZipFile(bundle,"w",zipfile.ZIP_DEFLATED) as archive:
+    previews = {m["preview"] for m in manifest}|{"nmos_overview.png","cmos_overview.png","overview.png",
+                 "nmos_layout_sheet.png","cmos_layout_sheet.png","nmos_load_comparison.png",
+                 "nmos_halfwidth_defaults.png","nmos_halfwidth_load_comparison.png"}
+    previews.update(("nmos_resistor_layout_sheet.png","pad_route_fixes_v9.png","xor_alignment_v9.png",
+                     "load_drain_opening_v9.png","nmos_pad_route_defaults_v9.png","nmos_resistor_defaults_v9.png","cmos_pad_route_defaults_v9.png"))
     for name in sorted(os.listdir(out)):
-        if name.endswith((".gds",".oas",".png")) or name in ("manifest.json","verification.xml","layout_comparison.json","layout_comparison.csv","alignment_comparison.json","alignment_comparison.csv","regularity_comparison.json","regularity_comparison.csv"):
+        if name.endswith((".gds",".oas")) or name in previews or name in ("manifest.json","verification.xml","load_modes_verification.json","load_parameter_verification.json","load_sizing.csv","active_load_comparison.json","active_load_comparison.csv","pad_route_comparison_v9.json","pad_route_comparison_v9.csv"):
             archive.write(os.path.join(out,name),name)
+    optional = os.path.join(out,"resistor")
+    if os.path.isdir(optional):
+        for name in sorted(os.listdir(optional)):
+            if name.endswith((".gds",".oas")):
+                archive.write(os.path.join(optional,name),"resistor/"+name)
     archive.write(os.path.join(ROOT,"lymtoolkit","toolkit","nanodevice-toolkit","manuals","mos_logic.html"),"manual.html")
 print("PASS 18 verified modules, combined GDS, two family overviews and ZIP bundle",flush=True)
 print(bundle,flush=True)

@@ -1,7 +1,7 @@
-"""LabPDK resistor-load nMOS logic layouts (dimensions in um).
+"""LabPDK nMOS logic with selectable active or film loads (dimensions in um).
 
-Horizontal FETs share intermediate contacts, with an ungated N-type meander
-above them. Contact metal forms the leads and pads. Gate/contact coupling uses
+Drivers use weak diode-connected nMOS loads by default. The original ungated
+N-type meander remains an explicit choice, including the compact legacy DFF. Contact metal forms the leads and pads. Gate/contact coupling uses
 the same bottom-dielectric openings as the WriteReadArray module.
 """
 import math
@@ -35,11 +35,14 @@ def logic_gates(kind):
     ]
 
 
-def transistor_netlist(kind):
+def transistor_netlist(kind, load_type="diode_nmos"):
     """Return explicit MOS (name, drain, gate, source) and resistor endpoints."""
+    if load_type not in ("diode_nmos", "resistor"):
+        raise ValueError("Load type must be diode_nmos or resistor")
     mos, resistors = [], []
     for name, inputs, output in logic_gates(kind):
-        resistors.append(("R_" + name, "VDD", output))
+        if load_type == "resistor":resistors.append(("R_" + name, "VDD", output))
+        else:mos.append((name+"_LOAD","VDD","VDD",output))
         for i, gate in enumerate(inputs):
             drain = output if i == 0 else name + "_STACK"
             source = "VSS" if i == len(inputs) - 1 else name + "_STACK"
@@ -61,6 +64,7 @@ class NMOSLogic:
                  power_tap_count=0, show_layer_legend=True, export_annotations=False,
                  uniform_pad_frame=True, show_unit_map=True, wire_gap=None, core_margin_x=0.,
                  show_pads=None, show_pad_markers=False, show_labels=True, rotation=0,
+                 load_type="diode_nmos", load_ratio=4., load_width_ratio=.5, load_overlay_margin=2.,
                  **layer_values):
         self.kind = kind
         self.stage_gap_auto=float(stage_gap)==0.
@@ -68,7 +72,19 @@ class NMOSLogic:
         # also use the user-facing name without duplicating independent gaps.
         if wire_gap is not None:
             spacing=wire_gap
-        self.mos, self.resistors = transistor_netlist(kind)
+        if load_type not in ("diode_nmos", "resistor"):
+            raise ValueError("Load type must be diode_nmos or resistor")
+        self.load_type = load_type
+        self.load_ratio = float(load_ratio)
+        if not math.isfinite(self.load_ratio) or self.load_ratio < 1.:
+            raise ValueError("Drive/load ratio must be finite and at least 1")
+        self.load_width_ratio = float(load_width_ratio)
+        if not math.isfinite(self.load_width_ratio) or self.load_width_ratio <= 0.:
+            raise ValueError("Load width ratio must be finite and positive")
+        self.load_overlay_margin = float(load_overlay_margin)
+        if not math.isfinite(self.load_overlay_margin) or self.load_overlay_margin < 0.:
+            raise ValueError("Load opening overlay margin must be finite and nonnegative")
+        self.mos, self.resistors = transistor_netlist(kind, load_type)
         self.layers = dict(DEFAULT_LAYERS)
         self.stack_base = int(stack_base)
         if self.stack_base != 11:
@@ -125,16 +141,22 @@ class NMOSLogic:
         if self.contact_overhang < 0 or abs(self.contact_offset_y) >= self.channel_width+self.contact_overhang-self.enclosure:
             raise ValueError("Contact overhang must be nonnegative and contact must overlap the channel")
         landing = self.via_size + 2 * self.enclosure
-        if min(self.contact_size, self.wire_width, self.resistor_width,
+        if self.load_type == "diode_nmos":
+            if self.channel_width*self.load_width_ratio < max(self.wire_width,landing)-1e-9:
+                raise ValueError("Load width ratio gives a channel too narrow for wires/openings; increase Load Width / Driver Width")
+            if self.channel_length*self.load_width_ratio*self.load_ratio < self.wire_width-1e-9:
+                raise ValueError("Load ratio and width fraction give too short a gate for the wire; increase either ratio")
+        if min(self.contact_size, self.wire_width,
                self.pad_size, self.channel_width) < landing:
             raise ValueError("Contacts, wires, resistor, channel and pads must enclose vias")
         if self.contact_size < self.wire_width or self.channel_width < self.wire_width:
             raise ValueError("Contact size and channel width must be at least wire width")
-        if self.resistor_width > self.channel_width or self.resistor_width > self.contact_size:
+        if self.load_type == "resistor" and (self.resistor_width < landing or
+                self.resistor_width > self.channel_width or self.resistor_width > self.contact_size):
             raise ValueError("Resistor width must fit its end contacts")
         legs = 2*self.resistor_folds
         self.resistor_leg_height = (self.resistor_length-(legs-1)*(self.resistor_width+self.resistor_gap))/legs
-        if self.resistor_leg_height < self.resistor_width+self.resistor_gap:
+        if self.load_type == "resistor" and self.resistor_leg_height < self.resistor_width+self.resistor_gap:
             raise ValueError("Increase resistor length or reduce folds/gap for the meander")
         if self.channel_length + self.contact_size < self.wire_width + self.spacing:
             raise ValueError("Gate landings require more separation")
@@ -162,7 +184,7 @@ class NMOSLogic:
         return ("D", "CLK", "Q", "QB", "VDD", "VSS")
 
     def create_cell(self, layout, name="NMOSLogic", target_cell=None):
-        if self.kind != "dff":
+        if self.kind != "dff" or self.load_type != "resistor":
             # Preserve the original Python/PCell parameter contract while the
             # standalone gates adopt the same four-sided frame as the DFF.
             import inspect

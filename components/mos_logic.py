@@ -23,7 +23,7 @@ class MOSLogic:
     _PROFILE_CACHE = {}
     _GEOMETRY_CACHE = {}
     _PRESET_PROFILES = None
-    PROFILE_VERSION = "regular-layout-5"
+    PROFILE_VERSION = "pad-access-cleanup-9"
 
     def __init__(self, family="nmos", kind="inverter", p_channel_length=0.,
                  p_channel_width=0., unit_rotation=-1, native_style="auto", legacy_dff=False, **parameters):
@@ -33,20 +33,27 @@ class MOSLogic:
         # Reuse the original parameter validation and serialization contract.
         # CMOS has no loads, so load-specific constraints must not reject it.
         checked = dict(parameters)
+        if legacy_dff and family == "nmos":
+            checked.setdefault("load_type", "resistor")
         requested_columns = checked.get("core_columns",0)
         if requested_columns == 0:
             checked["core_columns"] = min(10,max(1,math.ceil(len(self.circuit.stages)/2)))
         if family == "cmos":
             for key in tuple(checked):
-                if key.startswith("resistor_"):
+                if key.startswith("resistor_") or key in ("load_type", "load_ratio", "load_width_ratio", "load_overlay_margin"):
                     checked.pop(key)
             dummy_width = max(float(checked.get("wire_width",2.)),
                               float(checked.get("via_size",1.))+2*float(checked.get("enclosure",.5)))
             checked.update(resistor_width=dummy_width,resistor_length=8*(dummy_width+2),
-                           resistor_gap=2.,resistor_folds=1)
+                           resistor_gap=2.,resistor_folds=1,load_type="resistor")
         base = NMOSLogic(kind="dff" if family == "nmos" and kind == "dff" else "inverter", **checked)
         self.__dict__.update(base.__dict__)
         self.family, self.kind = family, kind
+        if family == "cmos":
+            self.__dict__.pop("load_type", None)
+            self.__dict__.pop("load_ratio", None)
+            self.__dict__.pop("load_width_ratio", None)
+            self.__dict__.pop("load_overlay_margin", None)
         self.requested_columns = requested_columns
         if native_style not in ("auto","stacked","planar"):
             raise ValueError("Native style must be auto, stacked or planar")
@@ -71,13 +78,24 @@ class MOSLogic:
         if self.uniform_pad_frame:
             self.pad_size = self.pad_height
             self.side_pad_height = 0.
-        self.mos, self.resistors = self.circuit.netlist(family)
+        self.mos, self.resistors = self.circuit.netlist(family, getattr(self,"load_type","diode_nmos"))
         self._configuration = (family,kind,self.p_channel_length,self.p_channel_width,self.unit_rotation,native_style,requested_columns,
                                tuple(sorted((k,repr(v)) for k,v in checked.items() if k not in ("x","y","rotation"))))
         presentation = {"x","y","rotation","show_labels","show_layer_legend","show_unit_map","export_annotations",
                         "show_core_outline","show_pad_markers","label_size","pad_label_size"}
         geometry = {k:v for k,v in self.__dict__.items() if isinstance(v,(str,int,float,bool)) and k not in presentation}
+        if family == "nmos" and self.load_type == "resistor":
+            # Reuse the verified film-load profiles when users select the
+            # original load. The ratio has no effect on that geometry.
+            geometry.pop("load_type",None)
+            geometry.pop("load_ratio",None)
+            geometry.pop("load_width_ratio",None)
+            geometry.pop("load_overlay_margin",None)
         self.geometry_fingerprint = hashlib.sha256(json.dumps(geometry,sort_keys=True).encode()).hexdigest()
+        self._load_seed_fingerprint = None
+        if family == "nmos" and self.load_type == "diode_nmos" and (self.load_ratio != 4. or self.load_width_ratio != .5 or self.load_overlay_margin != 2.):
+            seed_geometry = dict(geometry,load_ratio=4.,load_width_ratio=.5,load_overlay_margin=2.)
+            self._load_seed_fingerprint = hashlib.sha256(json.dumps(seed_geometry,sort_keys=True).encode()).hexdigest()
 
     @property
     def wire_gap(self):
@@ -127,6 +145,31 @@ class MOSLogic:
             preset = self._PRESET_PROFILES.get(self.geometry_fingerprint)
             if preset is not None:
                 cached = (preset["native_style"],preset["attempt"],preset.get("refine",False),preset.get("placement"),preset.get("columns",self.core_columns))
+            elif self._load_seed_fingerprint:
+                seed = self._PRESET_PROFILES.get(self._load_seed_fingerprint)
+                if seed is not None:
+                    # A ratio edit retains the regular default arrangement.
+                    # Repack using the new load envelopes and reroute, with
+                    # extra lanes if needed; every candidate is validated.
+                    for growth in range(3):
+                        self.native_style = seed["native_style"]
+                        self.core_columns = seed.get("columns",self.core_columns)
+                        self._placement_hint = seed.get("placement")
+                        self._freeze_placement = self._placement_hint is not None
+                        self._routing_refine = False
+                        attempt = seed["attempt"]+growth*8
+                        cell.clear()
+                        try:
+                            if self._build(layout,cell,attempt) is False:continue
+                            self.layout_quality = layout_quality(layout,cell,self)
+                            self.selected_profile = dict(native_style=self.native_style,attempt=attempt,refine=False,
+                                placement=self.placement_recipe,columns=self.core_columns,cache_hit=False,load_ratio_seed=True)
+                            self._PROFILE_CACHE[cache_key] = (self.native_style,attempt,False,self.placement_recipe,self.core_columns)
+                            self._cache_geometry(layout,cell,geometry_key)
+                            return cell
+                        except ValueError:
+                            self._seen_placements.clear()
+                    self.core_columns = min(int(self.requested_columns) or self.core_columns,len(self.circuit.stages))
         if cached is not None:
             self.native_style,attempt = cached[:2]
             self._routing_refine = cached[2] if len(cached) > 2 else False
@@ -365,6 +408,8 @@ class MOSLogic:
         d.preview_regions = {key: pya.Region() for key in d.layers}
         d.conductor_terminals, d.terminals = [], []
         d.stage_centers, d.electrode_bodies, d.gate_stems = [], [], []
+        d.contact_electrodes = []
+        d.__dict__.pop("frame_compaction",None)
         d.resistor_centerlines, d.resistor_endpoints = [], []
         d.fet_contacts, d.native_devices = [], []
         d.pad_bounds, d.pin_positions, d.buses = {}, {}, {}
@@ -378,6 +423,8 @@ class MOSLogic:
         d.stage_film_regions,d.stage_contact_regions = {},{}
         d.fabrication_wires,d.fabrication_fixed,d.fabrication_body = {},{},{}
         d.fabrication_vias = []
+        d.load_openings = []
+        d.native_net_groups = {}
         active_transform = None
         fet_anchor = None
 
@@ -464,11 +511,13 @@ class MOSLogic:
                     active_transform,fet_anchor = saved_transform,saved_anchor
             anchors.setdefault(net, []).append(node)
             d.terminals.append((net, x, y, plane))
+            return node
 
         def contact_probe(net, x, y, layer):
             x,y = point(x,y)
             d.conductor_terminals.append((net, x, y, layer))
 
+        diode_load = d.family == "nmos" and d.load_type == "diode_nmos"
         npitch = d.channel_length+d.contact_size
         ppitch = d.p_channel_length+d.contact_size
         n_half = max(d.channel_width/2, abs(d.contact_offset_y)+d.channel_width/2+d.contact_overhang)
@@ -487,6 +536,7 @@ class MOSLogic:
         rspan = (2*d.resistor_folds-1)*rstep
         rbottom = up(n_half+gap+landing/2)
         rtop = rbottom+d.resistor_leg_height+d.resistor_width/2
+        d.load_sizing = {}
         columns = min(d.core_columns, len(d.circuit.stages))
         rows = math.ceil(len(d.circuit.stages)/columns)
         growth = attempt//8
@@ -531,7 +581,40 @@ class MOSLogic:
                 pins.append(("VSS",n_tip if stage.operation == "NOR" else snap(d.contact_offset_y),
                              anchor-snap(npitch) if stage.operation == "NOR" else anchor-up(count*npitch+access)))
                 pins.append(("VDD",0.,up(stage_rbottom+rspan+gap+landing+step)))
-            profiles.append(dict(bounds=(left,lower,right,upper),pins=pins,rbottom=stage_rbottom))
+            load = None
+            if diode_load:
+                from utils.nmos_load import load_dimensions
+                load = load_dimensions(stage,d.channel_width,d.channel_length,d.load_ratio,
+                                       d.load_width_ratio,dbu)
+                # Vertical active load shares the output electrode of a
+                # stacked pull-down. Planar pull-downs use a short access neck.
+                stacked = d.native_style == "stacked"
+                source_y = up(count*npitch) if stacked else up(n_half+gap+d.contact_size/2)
+                if stacked and load["width"] > d.channel_width:
+                    source_y += up(d.contact_size+gap)
+                drain_y = source_y+d.contact_size+load["length"]
+                contact_half = load["width"]/2+d.contact_overhang
+                overlap = min(d.contact_size/2,max(d.enclosure,d.via_size))
+                # Extend G straight into D. Even after the requested overlay
+                # error, the entire opening stays beyond the N-film edge.
+                opening_y = math.ceil((drain_y-d.contact_size/2+overlap+d.load_overlay_margin+
+                                       d.via_size/2+dbu)/dbu-1e-9)*dbu
+                robust_landing = d.via_size+2*(d.enclosure+d.load_overlay_margin)
+                drain_half = max(contact_half,robust_landing/2)
+                drain_top = max(drain_y+d.contact_size/2,opening_y+robust_landing/2)
+                side_escape = up(drain_half+gap+wire/2)
+                vdd_y = up(max(drain_y+d.contact_size/2+gap+wire/2,drain_top+wire/2))
+                load.update(source_y=source_y,drain_y=drain_y,opening_y=opening_y,
+                            robust_landing=robust_landing,overlay_margin=d.load_overlay_margin,
+                            drain_half=drain_half,drain_top=drain_top,side_escape=side_escape,
+                            gate_y=(source_y+drain_y)/2,vdd_y=vdd_y)
+                d.load_sizing[stage.name] = dict(load)
+                right = up(max((out_x if stacked else count*npitch+access)+wire/2,
+                               drain_half,side_escape+wire/2))
+                left = down(min(left,-drain_half,-side_escape-wire/2))
+                upper = up(vdd_y+wire/2)
+                pins = [p for p in pins if p[0] != "VDD"]+[("VDD",0.,vdd_y)]
+            profiles.append(dict(bounds=(left,lower,right,upper),pins=pins,rbottom=stage_rbottom,load=load))
         from utils.mos_placement import place_logic
         variant = attempt%8
         turn = (0,90,180,270)[variant-4] if variant >= 4 and d.unit_rotation == -1 else d.unit_rotation
@@ -598,6 +681,7 @@ class MOSLogic:
                     bounds = (cx-d.contact_size/2, lower, cx+d.contact_size/2, upper)
                     emit(role, bounds, net)
                     d.electrode_bodies.append(bounds)
+                    d.contact_electrodes.append(dict(net=net,mask=d.layers[role],bounds=bounds_transform(bounds)))
                     contact_probe(net, cx, cy+d.contact_offset_y, d.layers[role])
                     if p:
                         blockers.append(("__p_contact__", 0, *bounds, gap))
@@ -606,7 +690,8 @@ class MOSLogic:
                         continue
                     contact_y = cy+d.contact_offset_y
                     if fet_anchor is not None and net == stage.output:
-                        tip_x,tip_y = snap(cx),up(n_half+gap+wire/2)
+                        tip_x = snap(cx)
+                        tip_y = up(n_half+gap+wire/2)
                         access_points = [(cx,contact_y),(cx,tip_y),(tip_x,tip_y)]
                     elif j in (0,len(nets)-1):
                         tip_x = ox-access if j == 0 else up(cx+access)
@@ -614,7 +699,7 @@ class MOSLogic:
                         access_points = [(cx,contact_y),(tip_x,contact_y),(tip_x,tip_y)]
                     else:
                         tip_y = oy+(p_tip if p else n_tip)
-                        tip_x = snap(cx)
+                        tip_x = cx
                         access_points = [(cx,contact_y),(cx,tip_y),(tip_x,tip_y)]
                     stroke(role, access_points, wire, net)
                     if p:
@@ -677,6 +762,7 @@ class MOSLogic:
                         d.gate_stems.append(dict(stage=stage.name, net=gate, center_x=cx,
                                                  points=points, width=wire))
                     d.native_devices.append(dict(name=prefix+str(j), polarity=polarity,
+                                                  role="driver",width=width,length=length,
                                                   gate=gate, channel=channel_bounds,
                                                   gate_center=(cx,cy),contacts=((cx-pitch/2,cy+d.contact_offset_y),
                                                                                  (cx+pitch/2,cy+d.contact_offset_y))))
@@ -721,7 +807,76 @@ class MOSLogic:
                     stroke("gate",[(lx,ny),(lx,out_y),(rx,out_y),(rx,ny)],wire,stage.output)
                     square("gate",rx,ny,landing,stage.output,via_landing=True)
                     square("via12",rx,ny,d.via_size,stage.output)
-            if d.family == "nmos":
+            if diode_load:
+                load = profiles[index]["load"]
+                width,length = load["width"],load["length"]
+                sy,dy_load,gy = load["source_y"],load["drain_y"],load["gate_y"]
+                opening_y,load_landing = load["opening_y"],load["robust_landing"]
+                # Source = stage output; drain and gate = VDD, physically
+                # joined through one external dielectric opening per load.
+                for net,cy in ((stage.output,sy),("VDD",dy_load)):
+                    bounds = (-width/2-d.contact_overhang,cy-d.contact_size/2,
+                              width/2+d.contact_overhang,cy+d.contact_size/2)
+                    if net == "VDD":
+                        bounds = (-load["drain_half"],cy-d.contact_size/2,load["drain_half"],load["drain_top"])
+                    emit("contact",bounds,net)
+                    d.electrode_bodies.append(bounds_transform(bounds))
+                    d.contact_electrodes.append(dict(net=net,mask=15,bounds=bounds_transform(bounds)))
+                    blockers.append(("__electrode_body__",1,*bounds,gap))
+                    contact_probe(net,0.,cy,15)
+                    d.fet_contacts.append((net,*point(0.,cy)))
+                source = (d.contact_offset_y,native_anchor) if native_anchor is not None else (0.,d.contact_offset_y)
+                stroke("contact",[source,(0.,source[1]),(0.,sy)],wire,stage.output)
+                overlap = min(d.contact_size/2,max(d.enclosure,d.via_size))
+                channel = (-width/2,sy+d.contact_size/2-overlap,
+                           width/2,dy_load-d.contact_size/2+overlap)
+                emit("channel",channel)
+                active = (-width/2,sy+d.contact_size/2,width/2,dy_load-d.contact_size/2)
+                for plane in (0,1):blockers.append(("__channel__",plane,*active,0.))
+                gate_bounds = (-width/2-d.enclosure,active[1],width/2+d.enclosure,active[3])
+                emit("gate",gate_bounds,"VDD")
+                gate_half = max(width/2+d.enclosure,load_landing/2)
+                extension = (-gate_half,active[3],gate_half,opening_y+load_landing/2)
+                pad_bounds = (-load_landing/2,opening_y-load_landing/2,
+                              load_landing/2,opening_y+load_landing/2)
+                intended = pya.Region()
+                for bounds in (gate_bounds,extension,pad_bounds):
+                    intended.insert(rectangle(bounds_transform(bounds)))
+                # The contacted drain film may be covered by this extension;
+                # the uncontacted, effective W/L stays exactly as specified.
+                d.designed_gate_region += intended & pya.Region(rectangle(bounds_transform(channel)))
+                emit("gate",extension,"VDD")
+                square("gate",0.,opening_y,load_landing,"VDD",via_landing=True)
+                square("via12",0.,opening_y,d.via_size,"VDD")
+                d.load_openings.append(dict(stage=stage.name,center=point(0.,opening_y),
+                                            overlay_margin=d.load_overlay_margin))
+                if angle%360 in (90,270):
+                    # A quarter-turned unit exits D toward world VCC rather
+                    # than taking a tight corner alongside the drain body.
+                    sx = (1 if angle%360 == 90 else -1)*(-1 if angle >= 360 else 1)
+                    access_y = (dy_load-d.contact_size/2+load["drain_top"])/2
+                    tip = (sx*load["side_escape"],access_y)
+                    stroke("contact",[(0.,dy_load),(0.,access_y),tip],wire,"VDD")
+                    supply_node = pin("VDD",*tip,0)
+                else:
+                    stroke("contact",[(0.,dy_load),(0.,load["vdd_y"])],wire,"VDD")
+                    supply_node = pin("VDD",0.,load["vdd_y"],0)
+                # Alternative drain-metal exits are already connected by D.
+                # The gate keeps its direct axial tie; no side gate lead or
+                # external gate-drain opening is added for supply routing.
+                supply_group = {supply_node}
+                side = load["side_escape"]
+                access_y = (dy_load-d.contact_size/2+load["drain_top"])/2
+                for sx in (-1,1):
+                    tip = sx*side,access_y
+                    stroke("contact",[(0.,dy_load),(0.,access_y),tip],wire,"VDD")
+                    supply_group.add(pin("VDD",*tip,0))
+                d.native_net_groups.setdefault("VDD",[]).append(supply_group)
+                contact_probe("VDD",0.,gy,11)
+                d.native_devices.append(dict(name=stage.name+"_LOAD",polarity="n",role="load",
+                    width=width,length=length,gate="VDD",channel=bounds_transform(channel),
+                    gate_center=point(0.,gy),contacts=(point(0.,dy_load),point(0.,sy))))
+            elif d.family == "nmos":
                 points = [(ox, oy+rbottom)]
                 for j in range(2*d.resistor_folds):
                     rx, ry = ox+j*rstep, oy+rbottom+(d.resistor_leg_height if j % 2 == 0 else 0.)
@@ -926,6 +1081,7 @@ class MOSLogic:
         router.dbu = dbu
         for net,nodes in pad_roots.items():
             router.preconnected_roots[net] = {node for node in nodes|direct_roots.get(net,set()) if router.occupied.get(node) == net}
+        router.preconnected_groups = d.native_net_groups
         # These roots are genuinely joined by the local drain bridges and
         # openings. Input gates bearing the same net name are not included.
         for net,rectangles in d.stage_output_rectangles.items():
@@ -968,9 +1124,15 @@ class MOSLogic:
                     if a[0] == b[0] and min(a[1],b[1])-wire/2 <= boundary <= max(a[1],b[1])+wire/2:
                         contacts.add((a[0],boundary))
                 d.power_taps[net] = sorted(contacts)
-        self._compact_frame(layout,cell,text)
         from utils.mos_route_refinement import refine_routes
         refine_routes(d,layout,cell)
+        self._compact_frame(layout,cell,text)
+        refine_routes(d,layout,cell,final_pass=True)
+        self._compact_frame(layout,cell,text)
+        from utils.mos_pad_frame import pad_access_errors
+        d.pad_access_violations = pad_access_errors(d,dbu)
+        if d.show_pads and d.uniform_pad_frame and d.pad_access_violations:
+            raise ValueError("No local route: conductor outside its pad access corridor: "+str(d.pad_access_violations[0]))
         self._label_stages(layout,text)
         x0,y0,x1,y1 = d.core_bounds
         if d.show_core_outline:
@@ -1043,6 +1205,18 @@ class MOSLogic:
             raise ValueError("No local route: interconnect creates an unintended gate")
         if not (gate&d.preview_regions["resistor"]).is_empty():
             raise ValueError("No local route: gate routing crosses an ungated resistor")
+        for opening in d.load_openings:
+            x,y = opening["center"]
+            half = d.via_size/2
+            hole = pya.Region(pya.Box(*[round(v/dbu) for v in (x-half,y-half,x+half,y+half)]))
+            if not (hole-pya.Region(cell.shapes(layout.layer(12,0)))).is_empty():
+                raise ValueError("No local route: missing load drain opening")
+            if not (hole.sized(math.ceil(opening["overlay_margin"]/dbu))&active).is_empty():
+                raise ValueError("No local route: load opening violates channel overlay clearance")
+            robust = hole.sized(math.ceil((opening["overlay_margin"]+d.enclosure)/dbu))
+            for mask in (11,15):
+                if not (robust-pya.Region(cell.shapes(layout.layer(mask,0)))).is_empty():
+                    raise ValueError("No local route: load opening lacks overlay enclosure")
         allowed = pya.Region()
         half = (d.via_size+2*d.enclosure)/2
         for _,x,y in d.resistor_endpoints:
@@ -1051,116 +1225,8 @@ class MOSLogic:
             raise ValueError("No local route: contact metal bypasses a load resistor")
 
     def _compact_frame(self,layout,cell,text):
-        """Clip only free supply tails and resize the pads around fixed routes.
-
-        Gates, devices, vias and signal paths never move. Explicit core height
-        and independently sized pad frames retain their requested dimensions.
-        """
-        d,dbu = self,layout.dbu
-        if not (d.show_pads and d.uniform_pad_frame and not d.core_height):
-            return
-        rectangle = lambda bounds:pya.Region(pya.Box(*[round(v/dbu) for v in bounds]))
-        occupied = pya.Region()
-        for role in ("channel","p_channel","contact","p_contact","resistor","gate","labels"):
-            occupied += d.native_regions.get(role,pya.Region())
-        occupied += d.preview_regions["metal2"]+d.preview_regions["via12"]
-        for net in d.circuit.inputs+d.circuit.outputs:
-            occupied += d.conductors_by_net[(net,15)]-rectangle(d.pad_bounds[net])
-        content = occupied.bbox()
-        x0,old_bottom,x1,old_top = d.core_bounds
-        lower,upper = max(old_bottom,content.bottom*dbu),min(old_top,content.top*dbu)
-        if upper-lower <= max(len(d.circuit.inputs),len(d.circuit.outputs))*(d.via_size+2*d.enclosure+d.pad_gap):
-            return
-        if upper >= old_top-dbu and lower <= old_bottom+dbu:
-            return
-        pads = {}
-        for nets in (d.circuit.inputs,d.circuit.outputs):
-            height = (upper-lower-(len(nets)-1)*d.pad_gap)/len(nets)
-            for i,net in enumerate(nets):
-                a,b,c,e = d.pad_bounds[net]
-                top = upper-i*(height+d.pad_gap)
-                pads[net] = (a,top-height,c,top)
-                _,py = d.pin_positions[net]
-                if not top-height+d.wire_width/2 <= py <= top-d.wire_width/2:
-                    return
-                # Flexible pad access may join anywhere along the inner edge.
-                # Preserve those physical landings when shrinking the frame.
-                for path in d.contact_route_segments.get(net,[]):
-                    for px,entry_y in path:
-                        if a <= px <= c and b <= entry_y <= e:
-                            if not top-height+d.wire_width/2 <= entry_y <= top-d.wire_width/2:
-                                return
-        for net in ("VDD","VSS"):
-            a,b,c,e = d.pad_bounds[net]
-            pads[net] = ((a,upper+d.pad_gap,c,upper+d.pad_gap+d.pad_height) if net == "VDD" else
-                         (a,lower-d.pad_gap-d.pad_height,c,lower-d.pad_gap))
-        old_pads,new_pads = pya.Region(),pya.Region()
-        for bounds in d.pad_bounds.values():
-            old_pads += rectangle(bounds)
-        for bounds in pads.values():
-            new_pads += rectangle(bounds)
-        envelope = rectangle((pads["VDD"][0],pads["VSS"][1],pads["VDD"][2],pads["VDD"][3]))
-        d.preview_regions["contact"] = ((d.preview_regions["contact"]-old_pads+new_pads)&envelope).merged()
-        d.preview_regions["metal1"] &= envelope
-        contact_layer = layout.layer(15,0)
-        cell.shapes(contact_layer).clear()
-        cell.shapes(contact_layer).insert((d.preview_regions["contact"]+d.preview_regions["metal1"]).merged())
-        for (net,mask),region in list(d.conductors_by_net.items()):
-            if mask == 15:
-                if net in pads:
-                    region = region-rectangle(d.pad_bounds[net])+rectangle(pads[net])
-                d.conductors_by_net[(net,mask)] = region&envelope
-        for (net,mask),region in list(d.fabrication_fixed.items()):
-            if mask == 15:
-                if net in pads:
-                    region = region-rectangle(d.pad_bounds[net])+rectangle(pads[net])
-                d.fabrication_fixed[(net,mask)] = region&envelope
-        for (net,mask),region in list(d.fabrication_body.items()):
-            if mask == 15:
-                if net in pads:
-                    region = region-rectangle(d.pad_bounds[net])+rectangle(pads[net])
-                d.fabrication_body[(net,mask)] = region&envelope
-        clip = envelope.bbox()
-        half_wire = round(d.wire_width/(2*dbu))
-        for (net,mask),paths in list(d.fabrication_wires.items()):
-            if mask != 15:
-                continue
-            clipped = []
-            for path in paths:
-                for a,b in zip(path,path[1:]):
-                    if a[0] == b[0] and clip.left <= a[0] <= clip.right:
-                        lo,hi = max(min(a[1],b[1]),clip.bottom+half_wire),min(max(a[1],b[1]),clip.top-half_wire)
-                        if lo < hi:clipped.append([(a[0],lo),(a[0],hi)])
-                    elif a[1] == b[1] and clip.bottom <= a[1] <= clip.top:
-                        lo,hi = max(min(a[0],b[0]),clip.left+half_wire),min(max(a[0],b[0]),clip.right-half_wire)
-                        if lo < hi:clipped.append([(lo,a[1]),(hi,a[1])])
-            d.fabrication_wires[(net,mask)] = clipped
-        d.preview_regions["pads"] = new_pads
-        cell.shapes(layout.layer(41,0)).clear()
-        if d.show_pad_markers:
-            cell.shapes(layout.layer(41,0)).insert(new_pads)
-        d.preview_regions["labels"] = d.native_regions["labels"].dup()
-        if d.export_annotations:
-            cell.shapes(layout.layer(6,0)).clear()
-            cell.shapes(layout.layer(6,0)).insert(d.preview_regions["labels"])
-        d.core_bounds = (x0,lower,x1,upper)
-        d.pad_bounds = pads
-        for net,(a,b,c,e) in pads.items():
-            px,py = (a+c)/2,(b+e)/2
-            d.pin_positions[net] = (px,py)
-            label = port_label(d.kind,net)
-            size = d.pad_label_size or max(d.label_size,min(d.pad_size/5,d.pad_height/2))
-            text(label,px-size*len(label)*.3,py-size*.35,size)
-        # Keep diagnostic probes on the new supply bars. Signal probes remain
-        # inside the resized pads, as checked before committing the trim.
-        d.conductor_terminals = [(net,x,y,mask) for net,x,y,mask in d.conductor_terminals
-                                 if not (net in ("VDD","VSS") and mask == 15 and
-                                         (y > old_top or y < old_bottom))]
-        for net in ("VDD","VSS"):
-            px,py = d.pin_positions[net]
-            d.conductor_terminals.append((net,px,py,15))
-            d.power_taps[net] = [(x,py) for x,y in d.power_taps[net]]
-        d.frame_compaction = dict(top_trim_um=old_top-upper,bottom_trim_um=lower-old_bottom)
+        from utils.mos_pad_frame import compact_mos_pad_frame
+        compact_mos_pad_frame(self,layout,cell)
 
 
 class CMOSLogic(MOSLogic):

@@ -4,131 +4,66 @@ This is a standalone KLayout library for NanoDevice GUI tools and NanoDevice FET
 
 The GUI provides **18 editable logic functions**, nine each for **nMOS** and
 **CMOS**: Inverter, AND/NAND, OR/NOR, XOR/XNOR, SR Latch, D Latch, D Flip-Flop,
-JK Flip-Flop and T Flip-Flop. Paired gates expose both real output polarities.
-Each has an independent Function entry and editable PCell, with a vector icon.
-Stage placement packs actual device envelopes and optimizes terminal spans;
-**Internal Device Rotation = Auto** can turn individual subunits by 90 degrees.
-CMOS shares corresponding N/P gate leads and joins its drain networks locally,
-reducing global routing detours. The outer pad orientation stays fixed.
-All logic modules use **Regenerate**: selecting a tool, changing parameters or
-toggling preview layers marks the preview pending; click the button to rebuild.
-The previous layout stays visible during edits. Insert uses the current values.
-Every module uses the same four-sided probing frame: **VCC above, GND below,
-all inputs left, all outputs right**. An inverter has one input/output; paired
-gates have A/B and Y/YB. JK has J/K/CLK on the left. The core boundary is hidden
-by default. SR is active high, D latch transparent high, and flip-flops sample
-on the rising edge. No asynchronous reset is included.
-All outer pad edges align. A deterministic placement pass reduces signal spans;
-internal routes stay inside the core and short contact-metal spokes reach pads.
-The default DFF arrangement is **2 rows x 5 columns**, with related cells
-paired vertically in signal-flow order. Other column counts remain editable.
+JK Flip-Flop and T Flip-Flop. Paired gates expose both output polarities.
+Every function has an independent PCell and manual. Click **Regenerate** to
+update a pending preview; **Insert** uses the current parameters. Select an
+inserted instance and press **Q** to edit it.
 
-| Column | Circuit section | Top cell | Bottom cell |
-| --- | --- | --- | --- |
-| 1 | Independent input inverters | ID: DB = NOT D | IC: CLKB = NOT CLK |
-| 2 | Master input gates | MS: MSB = NAND(D, CLKB) | MR: MRB = NAND(DB, CLKB) |
-| 3 | Master feedback latch | MQ: M = NAND(MSB, MB) | MB: MB = NAND(MRB, M) |
-| 4 | Slave input gates | SS: SSB = NAND(M, CLK) | SR: SRB = NAND(MB, CLK) |
-| 5 | Slave feedback latch / outputs | SQ: Q = NAND(SSB, QB) | SB: QB = NAND(SRB, Q) |
+All functions use **VCC above, GND below, inputs left and outputs right**.
+SR is active high, D latch transparent high, and flip-flops sample on the rising
+edge. Sequential cells have no asynchronous reset or defined initial state.
 
-This groups feedback partners together and follows the schematic from left to
-right; it is a routing heuristic, not a proof of a globally shortest layout.
-The preview includes the same five-column function map below the layout.
+**nMOS defaults to enhancement-mode transistor loads: G=D=VCC, S=stage output.**
+`Load Type` can select the original ungated N-film meander resistor instead.
+The **Effective Drive / Load Ratio** defaults to **4**, assuming equal material
+mobility and gate dielectric. Driver dimensions remain **W=10 um, L=4 um**.
+NAND series paths are compensated; NOR uses the weakest single conducting
+branch. **Load Width / Driver Width** is independently adjustable and defaults to
+**0.5**. Width is fixed to that fraction; length supplies the remaining matching:
+`Lload = ratio * series_count * width_fraction * Ldriver`.
+Default INV/NOR loads are W/L=5/8 um; NAND2 loads are 5/16 um
+(effective ratio 4, individual driver ratio 8). Widths too narrow for wiring or
+openings, or lengths too short for gate access, are rejected without silently
+changing the requested fraction.
+Changing the ratio changes only loads. Resistor dimensions appear when that
+load type is selected. CMOS uses N/P pull-up/pull-down networks and no load ratio.
 
-Default geometry is channel **W = 10 um, L = 4 um**, with **2 um resistor
-width and 2 um meander gap**. The compact GUI presets use 6 um contacts,
-**Wire Gap = 2 um** is the minimum edge-to-edge routing clearance. It controls
-both metal planes, track pitch and device access; native channel length and
-resistor gap remain independent. The existing `spacing` config/PCell key is
-retained for compatibility; Python callers may also pass `wire_gap`.
-The compact DFF preset uses a 4 um horizontal core margin and 8 um vertical
-margin. `Horizontal Core Margin = 0` uses the original Core Margin on both axes.
-**Minimum Stage Gap = 0** now follows Wire Gap, removing the old fixed 12 um
-unit clearance. The first column is sized for its two single-FET input cells,
-instead of reserving a NAND-sized column. The default width is **238 um**
-(previously 246 um), with unchanged channels and pads. Only the inter-row tracks
-needed to complete routing without long stacked runs are added; that does not
-inflate the outer margins. All GUI logic presets use a zero automatic stage gap.
-**Uniform Pad Frame** is enabled by default: side-pad width and supply-bar
-thickness share **Common Pad Thickness = 16 um**. Side-pad heights follow each
-side's port count; every adjacent pad gap and the pad-to-core gap is **4 um**.
-Disable the link to edit side-pad dimensions independently. The inverter fills
-one side-pad row; other modules divide each side by its port count.
-All dimensions remain editable after insertion.
+Active-load gates extend directly toward D, with the dielectric opening inside
+the drain contact. **Load Opening Overlay Margin=2 um** keeps the opening clear
+of semiconductor under that displacement and enclosed by gate/drain metal with
+the ordinary enclosure. Contact/overlap area may grow; effective channel W/L
+stays fixed. Quarter-turned units access VCC above their drain.
+Stacked nMOS units share the output contact between load and pull-down devices.
+The placement search compares actual envelopes, all four rotations, mirrors,
+columns and stage gaps, then reroutes and regularizes aligned rows and columns.
+Driver centres define alignment; load size participates in physical clearance.
+Wire cleanup rebuilds the whole conductor graph, prunes electrically unused
+tips, slides attachments along the same fixed electrode, and removes redundant
+pairs of layer changes. Every accepted edit preserves physical terminal nets.
+`Core Columns=0` selects automatic packing; a positive value constrains columns.
+`Minimum Stage Gap=0` follows the requested Wire Gap. Custom widths, lengths,
+frames, rotations and load ratios trigger the same geometry/routing validation.
 
-These modules use the existing **LabPDK 11-19 group** only: N-type `13/0`,
-N contact `15/0`, bottom gate `11/0`, and bottom-dielectric openings `12/0`.
-CMOS adds P-type `14/0` and local P contacts `16/0`, joined to gate routing
-through explicit external dielectric openings; N/P contact overlap is not a
-connection. P and N dimensions are independently editable. CMOS has no load
-resistors. Shared routing and outer pads remain on `15/0`,
-following WriteReadArray. The second process group is not selectable for these modules.
-Contact metal itself forms routing and pads. Optional `41/0` pad markers are
-off by default; no separate pad mask is needed for electrical connectivity.
-Both contact metal and the existing gate metal route in either direction.
-DFF gate pins stay on the native gate layer; dielectric openings are inserted
-only where a net actually changes between contact and gate metal. Direction-aware
-path search penalizes bends and layer changes, emits continuous straight runs,
-reserves centred gate stems with collinear grid escapes to avoid tiny jogs,
-and avoids extending gates or adding gates over N-type material. DFF drain/source
-access landings sit outside the contact-electrode bodies; gate routes and layer
-changes keep clear of those bodies. Complete wire footprints are checked against
-fixed geometry, including between grid nodes, using the requested edge spacing.
-Resistor keepouts include that spacing, and routing stays inside the core by its
-full width. Cell pitch includes room for the external access landings. Congestion
-retries change route order while preserving the same clearance rules. Placement uses
-actual terminal locations rather than only the centres of logic-stage tiles.
-Parallel projected contact/gate overlap adds a length-dependent routing cost;
-perpendicular crossings and local via landings remain available. Complete route
-orders are compared, with additional attempts prioritizing affected signals.
-Both total overlap and the longest continuous stacked run enter that comparison.
-A final pass works in fabrication coordinates: it straightens all gate-access
-and interconnect chains, moves shared junctions together with their branches,
-and aligns vias with the meeting wires when this removes an offset. Candidates
-must preserve connectivity, electrode/resistor keepouts, edge spacing and the
-short-overlap budget. Device pins stay fixed. Emitted route statistics use the
-final chains; the original grid-search statistics remain separately available.
-Gate exits may join a long straight track at the native stem tip; only tiny
-side steps are rejected. This lets a neighbouring clock track straighten too,
-freeing the upper-right SSB entry from its old two-corner staircase. Via
-landings remain centred on both incident metal tracks.
-Contact routing and resistor-end grid escapes receive the same cleanup, and
-unnecessary dangling grid tips are removed only when every pin remains connected.
-The input-inverter supply feed accounts for its shorter source position rather
-than inheriting the two-FET NAND access geometry.
-Complete track/via groups on both metals are also moved off the routing lattice
-when safe, making the clearance above a device row equal Wire Gap instead of
-including grid-rounding slack. All native contact and pad polygons participate
-in final gate-route keepout checks. Intended via landings remain on external
-contact-metal stubs, outside the electrode bodies.
-No new routing/resistor mask assignments are introduced. The load is an ungated
-meander of the same N-type film, so its resistance depends on that film's sheet
-resistance and contacts. The semantic preview uses one gold color for all
-contacts, contact routing, power feeds and pads on `15/0`, with the same opacity.
-Channel is blue; DFF gate-layer routes are purple and loads are cyan. The optional
-core outline is off by default; single-stage loads remain green. Shared material masks retain LabPDK colors in
-KLayout itself. See [the complete logic manual](manuals/mos_logic.html).
+The layers remain LabPDK **11/0 gate**, **12/0 dielectric openings**, **13/0 N**,
+**14/0 P**, **15/0 N contacts/common routing/pads**, and **16/0 local P contacts**.
+P contacts join the gate routing plane only through explicit external openings.
+Optional 41/0 pad markers and exported 6/0 annotations default off. The semantic
+preview shows channels blue, gates purple and contacts/routing/pads gold. Film
+resistors are cyan when selected. Shared masks retain LabPDK colours in KLayout.
+The common pad thickness defaults to 16 um and uniform frame gap to 4 um.
 
-Adjust channel length/width, contact size/overhang/Y offset, pad width/height/gap,
-load centreline length/width/folds/gap, stage spacing, wire width and rotation.
-The modules show probing pads by default. DFF additionally exposes core
-columns, core width/height (0 = automatic), minimum routing margin, side-pad
-height (0 = automatic), pad label size and core-boundary visibility (off by default).
-VCC and GND use one functional contact-metal feed per column by default: five
-feeds per supply in the 2 x 5 layout. Top-row loads and bottom-row sources connect
-directly in contact metal; remaining terminals route to the nearest shared supply
-tree. `Power Taps per Supply = 0` selects one per column; explicit counts are editable.
-The preview includes a color/layer legend and an optional DFF unit function map;
-neither is exported as geometry.
-Explicit
-regions below the required minimum are rejected; automatic regions expand only
-when routing requires additional spacing. After insertion select the instance and press `Q` to edit its PCell
-parameters. Library names are `NMOSInverterPCell`, `NMOSNAND2PCell`, and
-`NMOSDFlipFlopPCell` in `NanoDeviceToolkitLib`. Dimensions are in micrometres;
-geometry follows the destination DBU. Transistor-level timing, noise margins,
-process DRC and LVS still need process-specific validation. Default exports contain
-only process masks `11/12/13/15`. Text and guides are preview-only unless the user
-explicitly enables annotation export on `6/0`; optional `41/0` pad markers remain off.
+Enhancement loads have a threshold-limited high level, ratio-dependent low
+level, static current and asymmetric rise/fall delays. A geometric ratio is
+not an electrical sign-off: LabPDK currently supplies mask/material definitions,
+not threshold, depletion-device or parasitic models. Use process measurements
+for supply choice, noise margins and single-edge timing. Depletion G=S loads
+and dynamic precharge/evaluation require their corresponding process models or
+phase interfaces; the implemented default is the requested static G=D load.
+
+See the [complete manual](manuals/mos_logic.html) and
+[layout, sizing and verification notes](../../../docs/MOS_LOGIC_LAYOUT.md).
+The original Python `NMOSLogic` and single-output NAND PCell also default to
+active loads. Explicit resistor mode retains the original compact-DFF API.
 
 The GUI includes a PDK-layered **Cross Bar Array** generator. It creates `N`
 shared vertical top-gate columns (`18/0`) and `M` shared horizontal back-gate

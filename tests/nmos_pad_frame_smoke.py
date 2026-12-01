@@ -34,6 +34,7 @@ def checked(device,layout,cell,*args):
     seen.append(device)
 frame.compact_vertical_pad_frame=checked
 defaults={p.key:p.default for p in logic_parameters('dff') if p.key!='cell_name'}
+defaults['load_type']='resistor'  # Explicit legacy film-load geometry.
 for changes in ({},{'core_height':250.},{'show_core_outline':True,'export_annotations':True,'show_pad_markers':True}):
     layout=pya.Layout();layout.dbu=.001
     d=NMOSLogic(kind='dff',**dict(defaults,**changes));cell=d.create_cell(layout)

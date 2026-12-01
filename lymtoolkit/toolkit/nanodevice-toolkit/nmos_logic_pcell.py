@@ -23,6 +23,8 @@ class NMOSLogicPCell(pya.PCellDeclarationHelper):
                        "bool": self.TypeBoolean, "choice": self.TypeInt}.get(spec.kind, self.TypeDouble)
             if isinstance(spec.default, bool):
                 type_id = self.TypeBoolean
+            elif isinstance(spec.default, str):
+                type_id = self.TypeString
             options = dict(default=spec.default)
             if spec.choices:
                 options["choices"] = [[label, value] for label, value in spec.choices]

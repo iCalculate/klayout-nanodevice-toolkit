@@ -279,6 +279,7 @@ class LogicRouter:
                 while state != initial:
                     state = previous[state]
                     path.append(state[:3])
+                self.last_search_cost = cost
                 return path[::-1]
             layer, x, y = node
             for candidate in ((layer, x-1, y), (layer, x+1, y),
@@ -348,15 +349,37 @@ class LogicRouter:
                 remaining = [node for node in remaining if node not in tree]
             else:
                 tree = {remaining.pop(0)}
+            groups = getattr(self,"preconnected_groups",{}).get(net,())
+            def expand_native_groups():
+                changed = True
+                while changed:
+                    changed = False
+                    for group in groups:
+                        if tree&group and not group <= tree:
+                            tree.update(group);changed = True
+            expand_native_groups()
+            remaining = [node for node in remaining if node not in tree]
             while remaining:
                 start = min(remaining, key=lambda p: min(abs(p[1]-q[1])+abs(p[2]-q[2]) for q in tree))
-                remaining.remove(start)
                 self.failed_net = net
-                path = self._search(net, start, tree)
+                alternatives = next((group for group in groups if start in group),{start})
+                best_path,failure = None,None
+                for terminal in sorted(alternatives):
+                    try:
+                        candidate = self._search(net,terminal,tree)
+                        score = self.last_search_cost,len(candidate),candidate
+                        if best_path is None or score < best_path[0]:best_path = score,candidate
+                    except ValueError as exc:
+                        failure = exc
+                if best_path is None:raise failure
+                path = best_path[1]
+                remaining.remove(start)
                 for node in path:
                     self.occupied[node] = net
                 self.routed_edges.update(self._edge_key(a,b) for a,b in zip(path,path[1:]) if a[0] == b[0])
                 tree.update(path)
+                expand_native_groups()
+                remaining = [node for node in remaining if node not in tree]
                 self.paths.append((net, path))
         return self.paths
 

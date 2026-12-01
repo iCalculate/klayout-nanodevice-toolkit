@@ -26,6 +26,8 @@ def pcell_name(family, kind):
 def mos_parameters(family, kind):
     # The existing DFF is the source of truth for pad/routing defaults.
     params = logic_parameters("dff")
+    load_params = [s for s in params if s.key in ("load_type","load_ratio","load_width_ratio","load_overlay_margin")]
+    params = [s for s in params if s.key not in ("load_type","load_ratio","load_width_ratio","load_overlay_margin")]
     for spec in params:
         if spec.key == "cell_name":
             spec.default = tool_key(family,kind).upper()
@@ -48,8 +50,11 @@ def mos_parameters(family, kind):
     params.append(ParameterSpec("unit_rotation","Internal Device Rotation","Ur","Structure / Routing",-1,
                                     kind="choice",choices=[("Auto: optimize all four directions",-1),("0 degrees",0),("90 degrees",90),
                                                            ("180 degrees",180),("270 degrees",270)]))
+    if family == "nmos":
+        # Keep every existing common PCell parameter index, including Ur.
+        params.extend(load_params)
     if family == "cmos":
-        params = [s for s in params if not s.key.startswith("resistor_")]
+        params = [s for s in params if not s.key.startswith("resistor_") and s.key not in ("load_type","load_ratio","load_width_ratio","load_overlay_margin")]
         index = next(i for i,s in enumerate(params) if s.key == "channel_width")+1
         params[index:index] = [
             ParameterSpec("p_channel_length", "P Channel Length", "Lp", "Transistor / Contacts",4.,

@@ -29,6 +29,12 @@ def test_all_function_declarations_and_coercion():
         assert coerced[indices["pad_size"]] == coerced[indices["pad_height"]] == 16.
         assert ("resistor_length" in indices) == tool.key.startswith("nmos_")
         assert ("p_channel_width" in indices) == tool.key.startswith("cmos_")
+        assert ("load_type" in indices) == tool.key.startswith("nmos_")
+        if tool.key.startswith("nmos_"):
+            assert coerced[indices["load_type"]] == "diode_nmos"
+            assert coerced[indices["load_ratio"]] == 4.
+            assert coerced[indices["load_width_ratio"]] == .5
+            assert coerced[indices["load_overlay_margin"]] == 2.
 
 
 def test_all_forms_wait_for_explicit_regeneration(monkeypatch):
@@ -57,6 +63,28 @@ def test_all_forms_wait_for_explicit_regeneration(monkeypatch):
         assert len(calls) == count+1
         assert not dialog._preview_dirty
         assert not gui._tool_icon(tool.key).isNull()
+    dialog.close()
+
+
+def test_load_selection_switches_visible_parameters_without_generating(monkeypatch):
+    monkeypatch.setattr(gui,"discover_addons",lambda _:([],[]))
+    for tool in gui.MOS_LOGIC_TOOLS:
+        monkeypatch.setattr(tool,"preview_renderer",lambda *a,**k:None)
+    dialog = gui.ToolkitDialog(gui.MOS_LOGIC_TOOLS)
+    for i,tool in enumerate(gui.MOS_LOGIC_TOOLS):
+        if not tool.key.startswith("nmos_"):continue
+        dialog.tool_select.setCurrentIndex(i)
+        assert not dialog.controls["load_ratio"].isHidden()
+        assert not dialog.controls["load_width_ratio"].isHidden()
+        assert dialog.controls["load_width_ratio"].value() == .5
+        assert dialog.controls["resistor_length"].isHidden()
+        choice = dialog.controls["load_type"]
+        choice.setCurrentIndex(choice.findData("resistor"))
+        assert dialog.controls["load_ratio"].isHidden()
+        assert dialog.controls["load_width_ratio"].isHidden()
+        assert not dialog.controls["resistor_length"].isHidden()
+        assert dialog._values()["load_type"] == "resistor"
+        assert dialog._preview_dirty
     dialog.close()
 
 

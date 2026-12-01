@@ -83,6 +83,23 @@ def layout_quality(layout,cell,device):
     for mask in masks[1:]:
         wire_area += (regions[mask]-pad_region-native_bodies).area()
     from utils.mos_regularity import regularity
+    from utils.mos_route_refinement import contact_exit_errors
+    off_center = []
+    pad_overshoots = []
+    floating_islands = 0
+    from utils.mos_pad_frame import pad_access_region
+    inverse = transform.inverted()
+    for mask in masks:
+        if mask == 11:continue
+        for i in by_mask[mask]:
+            owner = owners.get(root(i))
+            if owner is not None:
+                off_center.extend(contact_exit_errors(device,(owner,mask),islands[i].transformed(inverse),dbu))
+    for i,island in enumerate(islands):
+        owner = owners.get(root(i))
+        if owner is None:floating_islands += 1
+        elif device.show_pads and not (island.transformed(inverse)-pad_access_region(device,owner,dbu)).is_empty():
+            pad_overshoots.append(owner)
     return dict(width_um=round(width,4),height_um=round(height,4),
                 area_um2=round(width*height,4),core_area_um2=round((x1-x0)*(y1-y0),4),
                 vias=openings.count(),crossings=crossings.count(),
@@ -94,6 +111,8 @@ def layout_quality(layout,cell,device):
                 bends=device.routing_stats["bends"],
                 wire_bends=getattr(device,"route_refinement",{}).get("after",{}).get("bends",device.routing_stats["bends"]),
                 short_jogs=getattr(device,"route_refinement",{}).get("after",{}).get("short_jogs",0),
+                off_center_contact_exits=len(off_center),
+                pad_access_violations=len(pad_overshoots),floating_conductor_islands=floating_islands,
                 rotations=getattr(device,"stage_orientations",[0]*len(device.circuit.stages)),
                 mirrors=getattr(device,"stage_mirrors",[False]*len(device.circuit.stages)),
                 native_style=getattr(device,"native_style","legacy"),**regularity(device))

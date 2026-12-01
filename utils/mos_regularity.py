@@ -10,7 +10,8 @@ import pya
 def stage_centres(device):
     result = []
     for stage in device.circuit.stages:
-        points = [m["gate_center"] for m in device.native_devices if m["name"].startswith(stage.name+"_")]
+        points = [m["gate_center"] for m in device.native_devices
+                  if m["name"].startswith(stage.name+"_") and m.get("role","driver") != "load"]
         result.append(tuple(sum(p[axis] for p in points)/len(points) for axis in (0,1)))
     return result
 
@@ -62,7 +63,18 @@ def regularity(device):
     xvalues = sorted(median(centres[i][0] for i in ids) for ids in columns.values())
     gaps = [b-a for a,b in zip(xvalues,xvalues[1:])]
     if gaps:pitch_error += sum(abs(gap-median(gaps)) for gap in gaps)
+    lattice = defaultdict(list)
+    for dev in device.native_devices:
+        if dev.get("role") != "driver":continue
+        a,b = dev["contacts"]
+        axis = 0 if abs(a[0]-b[0])>abs(a[1]-b[1]) else 1
+        pitch = dev["length"]+device.contact_size
+        lattice[(dev["polarity"],axis,pitch)].extend((a[axis],b[axis]))
+    contact_pitch = 0.
+    for (_,_,pitch),values in lattice.items():
+        contact_pitch += min(sum(min((v-phase)%pitch,(phase-v)%pitch) for v in values) for phase in values)
     return dict(alignment_error_um=round(alignment,4),pitch_error_um=round(pitch_error,4),
+                driver_contact_pitch_error_um=round(contact_pitch,4),
                 column_balance_um=round(balance,4),orientation_breaks=orientation)
 
 

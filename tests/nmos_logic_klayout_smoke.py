@@ -188,12 +188,12 @@ for initial in (0, 1):
             previous = clk
 
 for kind, counts in (("inverter", (1, 1)), ("nand2", (2, 1)), ("dff", (18, 10))):
-    mos, resistors = transistor_netlist(kind)
+    mos, resistors = transistor_netlist(kind, "resistor")
     assert (len(mos), len(resistors)) == counts
     for dbu in (.001, .005):
         layout = pya.Layout()
         layout.dbu = dbu
-        device = NMOSLogic(kind=kind)
+        device = NMOSLogic(kind=kind,load_type="resistor")
         cell = device.create_cell(layout, "NMOS_"+kind.upper())
         region = lambda key: pya.Region(cell.shapes(layout.layer(device.layers[key], 0)))
         assert device.preview_regions["channel"].count() == counts[0]
@@ -239,7 +239,7 @@ for params in (dict(channel_width=16., stage_gap=25.),
                dict(show_pads=True), dict(routing_pitch=6.)):
     layout = pya.Layout()
     layout.dbu = .001
-    device = NMOSLogic(kind="dff", **params)
+    device = NMOSLogic(kind="dff",load_type="resistor", **params)
     cell = device.create_cell(layout)
     verify_metal_connectivity(layout, cell, device)
 
@@ -248,7 +248,7 @@ for kind in ("inverter", "nand2"):
                    dict(pad_size=30., pad_height=15., pad_gap=5.), dict(resistor_folds=3),
                    dict(show_pad_markers=True)):
         layout = pya.Layout()
-        device = NMOSLogic(kind=kind, **params)
+        device = NMOSLogic(kind=kind,load_type="resistor", **params)
         cell = device.create_cell(layout)
         verify_metal_connectivity(layout, cell, device)
         contact = pya.Region(cell.shapes(layout.layer(device.layers["contact"], 0)))
@@ -276,7 +276,7 @@ for params in (dict(core_columns=2), dict(core_columns=4),
                dict(power_tap_count=1), dict(power_tap_count=3),
                dict(uniform_pad_frame=False,side_pad_height=40.,pad_size=30.,pad_height=16.)):
     layout = pya.Layout()
-    device = NMOSLogic(kind="dff", **params)
+    device = NMOSLogic(kind="dff",load_type="resistor", **params)
     cell = device.create_cell(layout)
     verify_metal_connectivity(layout, cell, device)
     expected_taps = device.power_tap_count or len(set(x for x,y in device.stage_centers))
@@ -336,6 +336,7 @@ else:
 # is in mos_logic_klayout_smoke.py for all 18 current Function declarations.
 from nmos_logic_tools import logic_parameters
 wiregap_defaults={p.key:p.default for p in logic_parameters('dff') if p.key!='cell_name'}
+wiregap_defaults['load_type']='resistor'
 for gap in (1.5,2.5):
     values=dict(wiregap_defaults);values.pop('spacing')
     layout=pya.Layout();layout.dbu=.001
