@@ -8,10 +8,13 @@
 
 - 参数化器件生成：MOSFET、FET、Hall bar、TLM、electrode、meander、resolution pattern
 - KLayout 图形界面、宏与 PDK：位于 `lymtoolkit/`
+- NMOS／CMOS 逻辑版图：两套各九个独立 Function，共 18 个，包括反相器、AND/NAND、OR/NOR、XOR/XNOR 三组互补输出门、SR/D 锁存器及 D/JK/T 触发器。统一上 VCC、下 GND、左输入、右输出，沿用 LabPDK 工艺层和可编辑 PCell；CMOS 实际使用 N/P 器件，详见[使用说明](../lymtoolkit/toolkit/nanodevice-toolkit/manuals/mos_logic.html)。
 - Python 组件与工具函数：位于 `components/` 和 `utils/`
 - 灰度图与图像驱动结构：位于 `components/greyscale/`
 
 仓库根目录里旧的 `main.py`、`layout_generator.py`、`gui_interface.py` 已移除，避免和 `lymtoolkit` 中维护中的 GUI/工具链重复。
+
+逻辑模块的内部布局联合搜索四种朝向、镜像、列数与子单元间距，并根据实际布线反馈调整位置，详见[布局优化与验证](MOS_LOGIC_LAYOUT.md)。
 
 ## 常用入口
 

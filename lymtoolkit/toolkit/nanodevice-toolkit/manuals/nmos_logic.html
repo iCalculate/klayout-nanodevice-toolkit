@@ -1,0 +1,107 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><title>LabPDK nMOS Logic</title>
+<style>body{font:16px system-ui;max-width:960px;margin:40px auto;line-height:1.7}table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:8px}</style>
+<h1>LabPDK 横向 nMOS 逻辑模块</h1>
+<p><b>新版：</b>NMOS 与 CMOS 现各提供九个独立 Function，组合门同时提供正反输出，外围统一上 VCC、下 GND、左输入、右输出。
+请查看<a href="mos_logic.html">完整逻辑模块手册</a>。下文保留原 NMOS 电路与紧凑 DFF 的实现说明。</p>
+<p>Tools → NanoDevice → NanoDevice GUI：nMOS Inverter、nMOS NAND - 2 FET、nMOS D Flip-Flop。
+三个模块均使用 Regenerate（重新生成）按钮。切换模块、修改参数或图层显示不实时计算；
+点击按钮后更新版图预览，编辑期间保留上一张预览。检查后 Insert 按当前参数插入 PCell；插入后选中实例按 Q 修改参数并重建。
+Libraries → NanoDeviceToolkitLib 中也可直接插入这三个 PCell。</p>
+<p>功能选择器及窗口图标分别使用常见电路符号：INV 为三角形加反相圆点，NAND 为与门轮廓加反相圆点，
+DFF 为带 D、时钟上升沿三角和 Q/Q̅ 输出的矩形。图标由 Qt 矢量路径绘制，无需生成版图。</p>
+<h2>共用的紧凑单元布局</h2><p>遵循手绘草图：横向 channel 与共享接触区，OUT 在左侧竖直 pad，折叠电阻在上方，
+VDD 在右上、GND 在右下，栅极输入 pad 在下方。反相器有一个 FET 和 IN pad；两输入 NAND 有两个串联 FET 和 PA、PB pad。
+接触金属直接延伸成走线与探针 pad。接触层和 gate 层都可沿水平或垂直方向走线，
+同层不同网络保持隔离，跨层仅在明确的底介电开口处导通。单级模块的接触 pad 通过开口接入栅极；
+DFF 内部 gate 输入直接在原生 gate 层连接，不再为每个输入先转到接触层。
+DFF 是 2 个反相器和 8 个 NAND，共 18 个 FET、10 个电阻，置于可调矩形结构区。
+顶部 VCC、底部 GND 为覆盖整个外框宽度的横条 pad，左上 A(D)、左下 B(CLK)，右上 Q、右下互补 Q。
+左右列上下对齐、左右对称，与供电横条共用外边界。内部默认两行五列，每列放置一对相关单元，
+由左向右依次为输入反相器、主级输入、主锁存、从级输入、从锁存与输出；其他列数采用按实际端子跨度优化的格点布局。
+逻辑级连线被限制在结构区内，只有接触金属的短引出线进入外侧 pad。
+两管 NAND 是组合逻辑单元，不是独立的 DFF。</p>
+<table><tr><th>列（从左到右）</th><th>电路部分</th><th>上排</th><th>下排</th></tr>
+<tr><td>1</td><td>两个独立输入反相器</td><td>ID：DB = NOT D</td><td>IC：CLKB = NOT CLK</td></tr>
+<tr><td>2</td><td>主级输入门</td><td>MS：MSB = NAND(D, CLKB)</td><td>MR：MRB = NAND(DB, CLKB)</td></tr>
+<tr><td>3</td><td>主级反馈锁存</td><td>MQ：M = NAND(MSB, MB)</td><td>MB：MB = NAND(MRB, M)</td></tr>
+<tr><td>4</td><td>从级输入门</td><td>SS：SSB = NAND(M, CLK)</td><td>SR：SRB = NAND(MB, CLK)</td></tr>
+<tr><td>5</td><td>从级反馈锁存及输出</td><td>SQ：Q = NAND(SSB, QB)</td><td>SB：QB = NAND(SRB, Q)</td></tr></table>
+<p>每列配对相关单元，反馈伙伴相邻，信号方向与电路图一致。第一列的两个反相器分别处理 D 和 CLK，并非一对互补输出。
+该顺序兼顾读图和走线，不代表已经证明全局最短；预览图下方同步显示五列功能对应关系。</p>
+<h2>现有 LabPDK 层</h2>
+<table><tr><th>用途</th><th>LabPDK 11–19 组</th></tr>
+<tr><td>n 型 channel 与未加栅的蛇形电阻</td><td>13/0</td></tr>
+<tr><td>接触金属、走线、pad 实体及多点电源线</td><td>15/0</td></tr>
+<tr><td>底栅与必要的跨线连接</td><td>11/0</td></tr>
+<tr><td>底介电接触开口（沿用 Write/Read 的表达）</td><td>12/0</td></tr>
+<tr><td>文字、图例与边框</td><td>默认仅预览，不输出加工层；边框默认关闭</td></tr></table>
+<p>没有把 31–37 重定义成电阻或专用通孔。原 LabPDK 层定义及颜色保持不变。
+GUI 的示意预览：channel 蓝色，接触、接触层走线、电源线和 pad 统一金黄色且透明度一致；
+这些是几何角色的显示颜色，电阻和 channel 在导出时属于同一个 N-type 材料层。
+DFF 电阻用青色，gate 与 gate 层走线统一紫色；单级模块的电阻用绿色。
+边框默认不显示。默认导出只含11/12/13/15四个加工层，文字和图例仅用于预览；
+仅明确开启 Export Guides / Labels 后才额外输出6/0注释层。此模块固定使用11–19组。
+布线按实际端子位置优化排布，并对转层、拐弯分别计入代价，连续直线合并成完整几何。
+已连接的接触金属不再重复绕线；gate 走线避开非设计栅区和电阻材料，包括处于网格点之间的细小区域。
+上排电阻已由自动 VCC 接入点直接供电时，不再另建网格引线，避免重复接入和非整数坐标下的窄缝。
+DFF 从 gate 中心线直引，在接入网格时预留同向直线出口，避免短小错位折线和出口立即转层。
+源漏极的转层连接区移到接触电极主体之外，gate 走线避开电极主体及所设间距。
+接触层引线仅通过预设的窄出口连接电极；即使同属一个网络，也禁止新增走线回折、贴边并入电极主体。
+此规则同时用于寻路、拉直和整轨压紧，并在最终多边形上验证，避免同网金属合并后掩盖不合理的接入。
+按整段走线的实际宽度检查固定结构，包括网格点之间的区段；电阻避让区也包含设定的边缘间距。
+结构区边界约束覆盖整条线宽，列间距包含电极外连接区；拥塞时调整布线顺序，保持间距规则。
+接触层与 gate 层的平行投影重叠按长度增加布线代价，并比较完整布线结果的总叠线长度与最长叠线段。
+布线方向采用软约束：gate 层优先竖直、接触层优先水平；短端子引出和必要绕障可反向，避免为方向限制增加无意义的转层。
+该方向代价同时参与寻路、完整网络比较及后续拉直；同一横线的所有接点和两侧金属共同对齐，消除不同轨道高度造成的凸起。
+优先错开长段走线，保留必要的垂直短交叉和局部转层连接；两排之间预留独立走线通道。
+布线完成后按实际加工坐标统一拉直连线，gate 沿中心线接入横线，避免为了接入网格而先偏移再绕回。
+共用分叉点与各分支联合移动，转层点也与两侧金属一起优化；器件端子位置保持固定。
+每次替换都检查实际多边形连通、净距、电极及电阻避让和短重叠限制，统计按最终几何更新。
+最终合并的金属多边形还会独立检查净距；同网回折或固定供电线旁的窄缝也会触发布线重试。
+接触层走线与电阻端部的网格接入同样参与拉直；已接入真实电源线的多余网格末梢会被删除。
+输入反相器的电源接入考虑其较近的源极位置，避免照搬两管 NAND 的端子逃逸位置。
+gate 中心引线可直接接入较长的横线，避免因过度限制出口方向而留下台阶；相邻时钟线也一并拉直，为右上角 SSB 连接让出通道。
+跨层接点与两侧金属的中心线对齐，必要交叉保持短，避免长距离叠线。
+单管 INV 和两管 NAND 共用同一套横向 FET、蛇形电阻与外部 pad 生成逻辑；NAND 输入 pad 的边缘间距统一使用 Pad Gap。
+第一列按单管输入单元的实际尺寸压缩；单元默认最小留白由 Wire Gap 决定。
+整条横线及其两层接点可一起脱离网格压紧，去掉网格取整造成的额外空隙，跨层中心仍对齐。
+只对实际需要的行间布线通道增加轨道，不靠扩大外框留白解决拥塞。contact 电极及 pad 主体全部纳入 gate 避让检查。
+自动单元间距始终按 Wire Gap 计算；增加行间通道不会连带扩大列间留白。gate 接入网格前先沿栅极中心线竖直引出，避免先横移再下折的小台阶。
+联动 pad 外框采用自动高度时，完成布线后按实际结构及走线的上下包络收回未使用的工作区；VCC/GND 与内部图形之间保留 Uniform Pad Gap。
+器件、内部走线和开口不移动，左右 pad 仍等高、对齐并保持统一间距。固定 Core Height、非联动外框及小引脚模式保留原设定。
+这是确定性启发式布线，不保证数学意义上的全局最短或最少开口。</p>
+<p>VCC 与 GND 默认每列各一个真实供电接入点，2行5列时每条电源5点接入。
+顶排电阻和底排源极直接用接触金属连接到各自接入点，其余供电节点就近连入公共供电网络。
+预览图底部直接标明每种颜色对应的11、12、13、15层号，蓝色channel和青色电阻同属13层。</p>
+<h2>参数</h2><table><tr><th>参数</th><th>含义</th></tr>
+<tr><td>当前默认尺寸</td><td>所有沟道 W=10 µm、L=4 µm；电阻线宽=2 µm、线间 gap=2 µm。GUI 接触长度 6 µm；DFF Minimum Stage Gap=0，默认跟随 Wire Gap=2 µm；单级模块4 µm。DFF 横向留白4 µm、纵向寻路工作空间8 µm；自动收紧上下边界后，默认外框238×155.5 µm，上下实际净距均为4 µm</td></tr>
+<tr><td>Wire Gap</td><td>接触层和 gate 层走线边缘间距的下限，参与网格、端子避让及列间距计算。保持旧配置/PCell 的 spacing 参数键兼容；沟道和电阻自身间距由各自参数决定</td></tr>
+<tr><td>Horizontal Core Margin</td><td>横向结构区的最小留白，默认4 µm；0 时横向沿用 Vertical Routing Margin</td></tr>
+<tr><td>当前外围默认尺寸</td><td>DFF 开启 Uniform Pad Frame，左右 pad 宽度与 VCC/GND 横条厚度共用 16 µm；左右 pad 自动分成等高两行，所有相邻 pad gap 及 pad 到结构区间距统一 4 µm。单级模块 pad 16×10 µm</td></tr>
+<tr><td>Uniform Pad Frame / Common Pad Thickness / Uniform Pad Gap</td><td>联动外框尺寸 / 侧边 pad 宽度和电源条厚度 / 统一间距；关闭联动后可独立设置 Pad Size 和 Side Pad Height</td></tr>
+<tr><td>Power Taps per Supply</td><td>0=每列一个VCC/GND接入点；1=单点；也可设置其他数量</td></tr>
+<tr><td>Show Color / Layer Legend</td><td>预览图内颜色与层号图例开关，不加入加工版图</td></tr>
+<tr><td>Show Schematic Unit Map</td><td>在预览下方显示五列子单元与电路功能的对应关系，不加入加工版图</td></tr>
+<tr><td>Core Columns</td><td>DFF 内部排列列数，自动选择对应行数并按连线关系优化位置</td></tr>
+<tr><td>Core Width / Height</td><td>结构区宽高；0 自动。显式指定时不得小于器件及布线所需的最小区域</td></tr>
+<tr><td>Vertical Routing Margin（配置键 core_margin）</td><td>寻路所需的纵向工作空间，必要时可自动扩展。自动 pad 外框会在布线后收回未使用的上下空间；Uniform Pad Gap 控制最终外围净距，固定 Core Height 保留指定高度</td></tr>
+<tr><td>Side Pad Height</td><td>左右 A/B/Q/互补Q 的 pad 高度；0 为自动填满两行，保持中间绝缘间隙；Pad Size 控制其宽度</td></tr>
+<tr><td>Pad Label Size / Show Core Boundary</td><td>外围 pad 文字字号（0 自动）/ 绿色结构区边框开关</td></tr>
+<tr><td>Channel Length / Width</td><td>接触间隙的长度 / 横向沟道的垂直宽度</td></tr>
+<tr><td>Contact Size</td><td>接触电极沿电流方向的长度，也决定共享接触区及相邻 FET 中心距</td></tr>
+<tr><td>Contact Overhang / Offset Y</td><td>接触区域超出 channel 的上下延伸量 / 相对于 channel 的 Y 偏移</td></tr>
+<tr><td>Gate Overhang</td><td>下方栅极输入 pad 到器件的间隔</td></tr>
+<tr><td>Pad Size / Height / Gap</td><td>pad 的宽度 / 高度 / 与器件或相邻 pad 的间隔；OUT 使用窄竖直 pad</td></tr>
+<tr><td>Resistor Length / Width</td><td>电阻中心线总长度 / 线宽；实际未接触的电阻长度需扣除端部接触覆盖</td></tr>
+<tr><td>Resistor Folds / Gap</td><td>折返对数（2×折数根竖向段） / 相邻竖向段的边到边间距；总长度须足以容纳折返</td></tr>
+<tr><td>Wire Width / Spacing</td><td>连接线宽及最小布线间距</td></tr>
+<tr><td>Via Size / Enclosure</td><td>底介电开口尺寸及金属覆盖余量</td></tr>
+<tr><td>Minimum Stage Gap / Routing Pitch</td><td>单元最小留白：0 跟随 Wire Gap，正值额外指定留白；实际行间通道按布线需求增加轨道。Routing Pitch=0 自动。两者不改变单管和两管单元拓扑</td></tr>
+<tr><td>Probe Pads / Labels / Rotation / X / Y</td><td>大 pad 开关、文字显示、整体旋转及坐标</td></tr>
+<tr><td>Duplicate Pad Marker 41/0</td><td>是否额外输出41/0 pad标记；默认关闭，pad实体始终在接触层</td></tr></table>
+<h2>电路与验证</h2><p>反相器 OUT = NOT IN；NAND 的 OUT = NOT(PA AND PB)。
+电阻由 N-type 薄膜形成，不假定其阻值为固定欧姆数；约为片电阻×有效长度/线宽，还需考虑接触电阻。
+完整 DFF 为上升沿主从结构，输出 Q/QB，无异步复位，上电状态不确定。
+验证覆盖理想逻辑历史、实际金属与介电开口的网络连通、pad 底层金属覆盖、避免金属旁路蛇形电阻、
+PCell 修改/保存/重开以及 LabPDK 11–19 组；不等于器件模型下的 SPICE、DRC/LVS 签核。</p>
+</html>

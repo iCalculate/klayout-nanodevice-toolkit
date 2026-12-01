@@ -6,6 +6,14 @@
 __all__ = []
 
 try:
+    from .mos_logic import MOSLogic, CMOSLogic
+    from .nmos_logic import NMOSLogic
+
+    __all__.extend(['MOSLogic', 'CMOSLogic', 'NMOSLogic'])
+except ImportError:
+    pass
+
+try:
     from .hemt import HEMT
 
     __all__.append('HEMT')

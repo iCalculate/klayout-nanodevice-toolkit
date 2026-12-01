@@ -104,6 +104,9 @@ fet.generate()
 
 Generated GDS files are written to `output/`. Grayscale image outputs are written to `output/grayscaleImg/`.
 
+The 18 NMOS/CMOS logic functions use graph-driven placement with four rotations,
+mirroring and routing feedback. See [layout optimization and verification](docs/MOS_LOGIC_LAYOUT.md).
+
 ## Repository Map
 
 ```text
@@ -126,6 +129,7 @@ KLayout_Nanodevice_Toolkit/
 - `components/hemt.py`: single- and double-finger short-channel HEMT generation (`S-G-D` / `S-G-D-G-S`)
 - `components/crossbar.py`: equal-width or linearly graded back-gate/top-gate crossbar arrays
 - `components/fet.py`: FET-focused parametric structures
+- `components/mos_logic.py`: 18 nMOS/CMOS logic functions with four-sided probing frames, complementary gate outputs, latches and flip-flops; see the [logic manual](lymtoolkit/toolkit/nanodevice-toolkit/manuals/mos_logic.html)
 - `components/hallbar.py`: Hall bar generators
 - `components/tlm.py`: transfer-length-method structures
 - `components/electrode.py`: electrode and pad geometries

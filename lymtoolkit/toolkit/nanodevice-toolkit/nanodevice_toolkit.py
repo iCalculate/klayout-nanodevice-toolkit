@@ -111,6 +111,9 @@ PREVIEW_LAYER_IDS = {
     "labels": [LAYER_DEFINITIONS["labels"]["id"]],
 }
 DIRECT_PREVIEW_TOOL_KEYS = {"gdsfactory_text", "nanodevice_fet", "mosfet_component", "mosfet_pcell", "hemt_component", "woodpile_component", "crossbar_component", "hall_component", "tlm_component", "sense_latch_array", "write_read_array"}
+DIRECT_PREVIEW_TOOL_KEYS.update({"nmos_inverter", "nmos_nand2", "nmos_dff"})
+from mos_logic_tools import LOGIC_FUNCTIONS, tool_key as _logic_tool_key
+DIRECT_PREVIEW_TOOL_KEYS.update(_logic_tool_key(f,k) for f,k in LOGIC_FUNCTIONS)
 _FONT_FAMILY_CACHE = {}
 
 
@@ -346,6 +349,59 @@ def _tool_icon(tool_key, size=64):
         painter.drawEllipse(QRectF(49, 25, 18, 18))
         stroke(67, 24, 67, 44, top_gate, 3.5)
         stroke(15, 50, 73, 50, frame, 1.5)
+    elif tool_key.startswith(("nmos_", "cmos_")):
+        # Standard logic symbols identify function without running geometry.
+        ink = QColor("#43a9e6" if tool_key.startswith("nmos_") else "#f1a55b")
+        painter.setPen(QPen(ink,2.8,Qt.SolidLine,Qt.SquareCap,Qt.MiterJoin))
+        painter.setBrush(Qt.NoBrush)
+        logic_kind = tool_key.split("_",1)[1]
+        if logic_kind in ("dff", "jkff", "tff", "sr_latch", "d_latch"):
+            painter.drawRect(QRectF(23,6,42,46))
+            for y in (18,40):
+                stroke(8,y,23,y,ink,2.5)
+                stroke(65,y,80,y,ink,2.5)
+            if logic_kind in ("dff","jkff","tff"):
+                stroke(23,35,30,40,ink,2.)
+                stroke(30,40,23,45,ink,2.)
+            # Vector D, Q and Q-bar keep the symbol legible without UI fonts.
+            stroke(32,13,32,23,ink,1.6)
+            path=QPainterPath(QPointF(32,13));path.cubicTo(44,13,44,23,32,23)
+            painter.setPen(QPen(ink,1.6));painter.drawPath(path)
+            for y in (18,40):
+                painter.drawEllipse(QRectF(49,y-5,8,10))
+                stroke(54,y+2,59,y+6,ink,1.6)
+            stroke(48,32,58,32,ink,1.6)
+            painter.setFont(QFont("Segoe UI",7,QFont.Bold))
+            painter.drawText(QRectF(25,25,38,13),Qt.AlignCenter,
+                             dict(dff="D",jkff="JK",tff="T",sr_latch="SR",d_latch="EN")[logic_kind])
+            if logic_kind == "jkff":
+                stroke(8,29,23,29,ink,2.5)
+        elif logic_kind == "inverter":
+            path=QPainterPath(QPointF(24,9));path.lineTo(24,49);path.lineTo(59,29);path.closeSubpath()
+            painter.drawPath(path);painter.drawEllipse(QRectF(59,25,8,8))
+            stroke(8,29,24,29,ink,2.5);stroke(67,29,81,29,ink,2.5)
+        elif logic_kind in ("or_nor","xor_xnor"):
+            path=QPainterPath(QPointF(24,10))
+            path.cubicTo(43,10,57,12,67,29)
+            path.cubicTo(57,46,43,48,24,48)
+            path.quadTo(38,29,24,10)
+            painter.drawPath(path)
+            if logic_kind == "xor_xnor":
+                path=QPainterPath(QPointF(18,10));path.quadTo(32,29,18,48)
+                painter.drawPath(path)
+            stroke(8,19,28,19,ink,2.5);stroke(8,39,28,39,ink,2.5)
+            stroke(63,22,79,22,ink,2.5)
+            painter.drawEllipse(QRectF(65,34,7,7));stroke(72,37.5,80,37.5,ink,2.5)
+        else:
+            path=QPainterPath(QPointF(24,10));path.lineTo(43,10)
+            path.cubicTo(69,10,69,48,43,48);path.lineTo(24,48);path.closeSubpath()
+            painter.drawPath(path)
+            stroke(8,19,24,19,ink,2.5);stroke(8,39,24,39,ink,2.5)
+            if logic_kind == "nand2":
+                painter.drawEllipse(QRectF(63,25,8,8));stroke(71,29,81,29,ink,2.5)
+            else:
+                stroke(62,21,80,21,ink,2.5)
+                painter.drawEllipse(QRectF(63,33,8,8));stroke(71,37,81,37,ink,2.5)
     elif tool_key in ("mosfet_component", "mosfet_pcell"):
         # Four-terminal MOSFET: S/D left-right, bottom/top gate vertically.
         rect(35, 22, 18, 14, channel, 1.5)
@@ -869,6 +925,7 @@ class ToolkitDialog(QDialog):
             widget = item.widget()
             child_layout = item.layout()
             if widget is not None:
+                widget.hide()
                 widget.deleteLater()
             elif child_layout is not None:
                 self._clear_layout(child_layout)
@@ -881,6 +938,10 @@ class ToolkitDialog(QDialog):
         self._clear_layout(self.form_layout)
         tool = self._current_tool()
         self.preview._has_fitted_once = False
+        self.setWindowIcon(self.tool_select.icon())
+        logic_tool=tool.key.startswith(('nmos_','cmos_'))
+        self.scroll.setFixedWidth(365 if logic_tool else 285)
+        self.form_host.setFixedWidth(345 if logic_tool else 265)
 
         groups = {}
         for param in tool.params:
@@ -889,10 +950,11 @@ class ToolkitDialog(QDialog):
         for group_name, params in groups.items():
             box = QGroupBox(group_name)
             form = QFormLayout()
+            if logic_tool:form.setRowWrapPolicy(QFormLayout.WrapLongRows)
             for param in params:
                 control = self._make_control(param)
                 self.controls[param.key] = control
-                label = QLabel(f"{param.label} [{param.symbol}]")
+                label = QLabel(param.label if logic_tool else f"{param.label} [{param.symbol}]")
                 if param.tooltip:
                     label.setToolTip(param.tooltip)
                 self.control_labels[param.key] = label
@@ -905,6 +967,8 @@ class ToolkitDialog(QDialog):
         self._apply_dynamic_param_state()
         manual = self._manual_preview(tool)
         self.preview_btn.setText("Regenerate" if manual else "Preview")
+        self.preview_btn.setToolTip("Re-generate the layout from the current parameters. Parameter edits wait for this button."
+                                    if manual else "Generate and fit the preview.")
         if manual:
             # Do not leave the previously selected tool visible while a manual
             # add-on is waiting for its first explicit generation.
@@ -1300,6 +1364,10 @@ class ToolkitDialog(QDialog):
             return
 
         tool_key = payload.get("tool_key")
+        # Saved single-output NAND GUI presets now open the paired function.
+        # The legacy five-port NAND PCell itself remains registered unchanged.
+        if tool_key == "nmos_nand2" and "nmos_and_nand" in self.tool_specs:
+            tool_key = "nmos_and_nand"
         if tool_key not in self.tool_specs:
             addon_id = payload.get("addon_id", "")
             detail = f"Unsupported tool_key: {tool_key}"
@@ -4265,6 +4333,15 @@ WRITE_READ_ARRAY_TOOL = ToolSpec(
 )
 
 
+from mos_logic_tools import make_mos_logic_tools
+
+MOS_LOGIC_TOOLS = make_mos_logic_tools(_polygon_to_paths, _draw_path)
+_MOS_TOOLS_BY_KEY = {tool.key:tool for tool in MOS_LOGIC_TOOLS}
+NMOS_INVERTER_TOOL = _MOS_TOOLS_BY_KEY["nmos_inverter"]
+NMOS_NAND2_TOOL = _MOS_TOOLS_BY_KEY["nmos_and_nand"]
+NMOS_DFF_TOOL = _MOS_TOOLS_BY_KEY["nmos_dff"]
+
+
 def launch_toolkit_dialog():
     # KLayout invokes this function from the .lym macro entry point.
     dlg = ToolkitDialog(
@@ -4273,6 +4350,7 @@ def launch_toolkit_dialog():
             GDSFACTORY_TEXT_TOOL,
             MOSFET_COMPONENT_TOOL,
             MOSFET_PCELL_TOOL,
+            *MOS_LOGIC_TOOLS,
             WOODPILE_COMPONENT_TOOL,
             CROSSBAR_COMPONENT_TOOL,
             HEMT_COMPONENT_TOOL,

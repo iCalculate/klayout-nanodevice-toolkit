@@ -1,0 +1,82 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LabPDK NMOS / CMOS Logic</title>
+<style>body{font:16px system-ui,sans-serif;max-width:1000px;margin:36px auto;padding:0 20px;line-height:1.7;color:#202b35}table{border-collapse:collapse;width:100%;margin:20px 0}th,td{border:1px solid #ced7dd;padding:9px;text-align:left}th{background:#eef4f7}code{background:#eef2f4;padding:2px 4px}svg{display:block;max-width:600px;margin:20px auto;background:#17222d;border-radius:8px}a{color:#1769aa}</style>
+<h1>LabPDK NMOS／CMOS 逻辑模块</h1>
+<p>Tools → NanoDevice → NanoDevice GUI 的 Function 选择器提供 18 个独立模块：NMOS 和 CMOS 各 9 个。
+每个功能有独立的可编辑 PCell。修改参数、切换图层或功能不会自动生成版图；点击 <b>Regenerate</b> 更新预览，再用 Insert 插入。
+选中插入的实例按 Q 可调整参数并重建。</p>
+<svg class="diagram" viewBox="0 0 600 360" role="img" aria-label="VCC above, ground below, inputs left and complementary outputs right">
+<g fill="#c69c3f"><rect x="60" y="28" width="480" height="38"/><rect x="60" y="294" width="480" height="38"/>
+<rect x="60" y="78" width="55" height="96"/><rect x="60" y="186" width="55" height="96"/>
+<rect x="485" y="78" width="55" height="96"/><rect x="485" y="186" width="55" height="96"/></g>
+<g fill="#fff" text-anchor="middle" font-family="sans-serif" font-size="17"><text x="300" y="54">VCC</text><text x="300" y="320">GND</text>
+<text x="87" y="132">A</text><text x="87" y="240">B</text><text x="512" y="132">Y</text><text x="512" y="240">YB</text>
+<text x="300" y="171">NMOS / CMOS</text><text x="300" y="200">logic core</text></g>
+<g stroke="#b397f6" stroke-width="4"><path d="M115 126H230M115 234H230M370 126H485M370 234H485"/>
+<path d="M300 66V106M300 254V294" stroke="#c69c3f"/></g><rect x="230" y="106" width="140" height="148" fill="none" stroke="#159ce5" stroke-width="2"/></svg>
+<h2>功能、引脚和时序</h2>
+<p>旋转 0° 时：VCC 在上、GND 在下，全部输入按表中顺序从左上向下排列，输出从右上向下排列。
+反相器左右各一个 pad；两输入组合逻辑左右各两个。JK 的 J、K、CLK 全在左侧。正反输出均有实际晶体管驱动。</p>
+<table><tr><th>Function（各有 nMOS／CMOS）</th><th>左侧输入</th><th>右侧输出与行为</th></tr>
+<tr><td>Inverter</td><td>IN</td><td>OUT = NOT IN</td></tr>
+<tr><td>AND / NAND</td><td>A、B</td><td>Y = AND，YB = NAND；pad 标为 AND／NAND</td></tr>
+<tr><td>OR / NOR</td><td>A、B</td><td>Y = OR，YB = NOR；pad 标为 OR／NOR</td></tr>
+<tr><td>XOR / XNOR</td><td>A、B</td><td>Y = XOR，YB = XNOR；pad 标为 XOR／XNOR</td></tr>
+<tr><td>SR Latch</td><td>S、R</td><td>高有效：10 置位，01 复位，00 保持；11 为非法状态，两输出均为 0，不能从同时释放推断最终状态</td></tr>
+<tr><td>D Latch</td><td>D、EN</td><td>EN=1 时 Q 跟随 D；EN=0 保持；右侧 Q、QB</td></tr>
+<tr><td>D Flip-Flop</td><td>D、CLK</td><td>上升沿采样 D；右侧 Q、QB</td></tr>
+<tr><td>JK Flip-Flop</td><td>J、K、CLK</td><td>上升沿：00 保持，10 置位，01 复位，11 翻转；右侧 Q、QB</td></tr>
+<tr><td>T Flip-Flop</td><td>T、CLK</td><td>上升沿：T=0 保持，T=1 翻转；右侧 Q、QB</td></tr></table>
+<p>触发器为静态主从结构，不带异步复位，也不规定上电存储值。JK 的下一状态为 J·QB + NOT(K)·Q，
+T 的下一状态为 T XOR Q，均接入 D 主从核心。全部功能采用同一布局布线优化器，NMOS DFF 的可选图例随实际子单元位置更新。</p>
+<h2>工艺图层与电气连接</h2>
+<table><tr><th>图层</th><th>用途</th></tr>
+<tr><td>11/0</td><td>底栅、栅层布线和接触桥</td></tr><tr><td>12/0</td><td>接触与底栅之间的介电开口，仅在实际连接处输出</td></tr>
+<tr><td>13/0</td><td>N 型沟道；NMOS 负载也使用该材料掩膜</td></tr><tr><td>14/0</td><td>CMOS 的 P 型沟道</td></tr>
+<tr><td>15/0</td><td>N 接触、公共接触层布线、电源和外围 pad</td></tr>
+<tr><td>16/0</td><td>P 接触及局部引出，通过明确的 12/0 开口连接 11/0，再接入公共网络</td></tr>
+<tr><td>41/0（可选）</td><td>重复 pad 标记，默认关闭；电气 pad 始终由接触金属形成</td></tr>
+<tr><td>6/0（可选）</td><td>文字／结构框，默认只显示在预览，Export Guides 打开后才导出</td></tr></table>
+<p>NMOS 使用无栅蛇形 N 型材料作为上拉电阻；NAND 为串联下拉、NOR 为并联下拉。
+CMOS 使用 P 管上拉和 N 管下拉，不生成电阻负载；子单元局部 P/N 排列随整体朝向一起变换。
+15/0 与 16/0 不因重叠被视为自动导通。开口位于器件电极外部引出区。
+只使用 LabPDK 第一组工艺层，不引入 31–40 互连层或第二组器件层。</p>
+<h2>参数如何改变结构</h2>
+<table><tr><th>参数</th><th>结构影响</th></tr>
+<tr><td>Channel Length / Width</td><td>NMOS 或 CMOS N 管长宽，初值 L=4 µm、W=10 µm</td></tr>
+<tr><td>P Channel Length / Width</td><td>CMOS P 管独立长宽，初值 L=4 µm、W=10 µm</td></tr>
+<tr><td>Contact Size / Overhang / Offset Y</td><td>接触长度、上下延伸及纵向偏移，接触必须覆盖沟道</td></tr>
+<tr><td>Wire Width / Wire Gap</td><td>线宽及布线边缘最小间距，初值均为 2 µm；配置键保留 spacing</td></tr>
+<tr><td>Minimum Stage Gap / Routing Pitch</td><td>0 按实际器件掩膜及 Wire Gap 紧凑放置／自动选网格；包围盒可交错，实际掩膜仍检查间距。正值扩大布线余量</td></tr>
+<tr><td>Uniform Pad Frame / Common Pad Thickness</td><td>四边共用厚度，初值 16 µm；侧边 pad 自动等高排列</td></tr>
+<tr><td>Uniform Pad Gap</td><td>同侧相邻 pad 与 pad 到核心边界间距，初值 4 µm</td></tr>
+<tr><td>Core Columns / Width / Height</td><td>列数 0 根据布线搜索布局宽高比，正值指定列数上限；宽高 0 自动，正值固定尺寸，过小时提示最小需求</td></tr>
+<tr><td>Internal Device Rotation</td><td>Auto 联合优化 0°／90°／180°／270° 及镜像，也可固定四种旋转。不改变外围 pad 方位。CMOS 对应 N/P 输入共享局部栅线；NMOS 自动比较平面负载与负载在上的紧凑结构</td></tr>
+<tr><td>Horizontal / Vertical Routing Margin</td><td>最小寻路余量；自动外框在不移动器件、开口或信号走线的条件下收紧空余上下边界</td></tr>
+<tr><td>Power Taps per Supply</td><td>0 沿实际电源 pad 内边缘自动接入，优先无绕行直连；正值指定接入点数量</td></tr>
+<tr><td>Resistor Length / Width / Folds / Gap</td><td>仅 NMOS；蛇形中心线长度／宽度／折返对数／线间隙，初值 80 µm／2 µm／2／2 µm</td></tr>
+<tr><td>Via Size / Enclosure</td><td>开口与两侧覆盖余量，初值 1／0.5 µm</td></tr>
+<tr><td>Probe Pads / Labels / Rotation / X / Y</td><td>大 pad／小引脚、标注、整体旋转及平移</td></tr></table>
+<h2>兼容性与验证</h2>
+<p>布局算法从网表识别反馈对及汇聚输入，比较朝向、镜像、列数与子单元间隔，再根据实际绕线和换层代价调整位置。
+评分使用最终掩膜的核心／外框面积、导线面积折算长度、不同网络跨层交叉与实际开口数量。
+默认尺寸的布局搜索结果保存为可重建预设；参数改变后重新搜索。所有候选均检查真实导体连接及间距。</p>
+<p>布线完成后按真实器件坐标统一拉直局部引出和全局支路，合并不必要的小折角，并将过孔与两侧支路一起对齐。
+行列和个别器件的剩余间隔会继续压缩至没有可接受的改进；每次移动后重新布线、核对间距及连接。</p>
+<p>默认布局最后进行规整化：对齐实际晶体管行列，比较规则间距与统一朝向，将单独一列的器件放到更均衡的位置。
+该阶段在受限面积增长内优先改善排列与留白分布。pad 内的导线接入位置可以滑动，使反相器输入与栅极、开口直接对齐。</p>
+<p>算法参考 <a href="https://openroad.readthedocs.io/en/latest/main/openroad/dpl/README.html">OpenROAD Detailed Placement</a>
+的朝向与线长优化，以及 <a href="https://align-analoglayout.github.io/ALIGN-public/notes/const.html">ALIGN</a> 的分组、对齐和紧凑布局思路；工艺尺寸使用本项目参数。</p>
+<p>原有 NMOSInverterPCell、NMOSNAND2PCell、NMOSDFlipFlopPCell 名称继续可用。
+旧 NAND PCell 保留 PA、PB、OUT、VDD、VSS 五个端口；旧 nmos_nand2 GUI 配置导入 AND／NAND Function。
+Python 可使用 <code>MOSLogic(family="cmos", kind="and_nand", ...)</code>、<code>CMOSLogic(kind="dff", ...)</code>；原有 NMOSLogic 调用保持兼容。</p>
+<p>检查涵盖晶体管网络真值与存储状态、最终导体多边形连接、开口覆盖、物理间距、意外栅极、PCell 编辑、OAS 重开与预览。
+逻辑检查采用理想开关和建立／保持时间抽象；材料迁移率、接触电阻、负载方阻和模拟传播延迟需要对应实验工艺参数。</p>
+<h2>English reference</h2>
+<p>Nine independent functions per family: INV, AND/NAND, OR/NOR, XOR/XNOR, SR latch, D latch, D/JK/T flip-flops.
+VCC is above, ground below, inputs left and outputs right. SR is active high; D latch is transparent high;
+flip-flops sample on the rising edge. No asynchronous reset or initial stored state is implied.</p>
+<p>nMOS uses ungated N-film loads. CMOS uses complementary N/P devices with independent dimensions and no resistor.
+Channels use 13/14 and contacts 15/16. Explicit 12-layer openings join external contact landings to the 11-layer routing plane.
+Common routing and pads use 15. Click Regenerate, then Insert; Q edits the resulting PCell. GDS and editable OAS
+contain the same physical geometry shown in preview; annotations and duplicate pad markers are optional.</p></html>

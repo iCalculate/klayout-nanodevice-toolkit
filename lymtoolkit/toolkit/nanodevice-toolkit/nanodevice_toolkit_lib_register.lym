@@ -23,6 +23,8 @@ sys.path.insert(0, os.path.dirname(__file__))
 from nanodevice_fet_pcell import NanoDeviceFETPCell
 from gdsfactory_text_pcell import GdsfactoryTextPCell
 from mosfet_pcell import MOSFETPCell
+from nmos_logic_pcell import NMOSInverterPCell, NMOSNAND2PCell, NMOSDFlipFlopPCell
+from mos_logic_pcell import register_mos_logic_pcells
 
 
 class NanoDeviceToolkitLib(pya.Library):
@@ -31,6 +33,10 @@ class NanoDeviceToolkitLib(pya.Library):
         self.layout().register_pcell("NanoDeviceFETPCell", NanoDeviceFETPCell())
         self.layout().register_pcell("NanoDeviceTextPCell", GdsfactoryTextPCell())
         self.layout().register_pcell("MOSFETPCell", MOSFETPCell())
+        self.layout().register_pcell("NMOSInverterPCell", NMOSInverterPCell())
+        self.layout().register_pcell("NMOSNAND2PCell", NMOSNAND2PCell())
+        self.layout().register_pcell("NMOSDFlipFlopPCell", NMOSDFlipFlopPCell())
+        register_mos_logic_pcells(self)
         self.register("NanoDeviceToolkitLib")
 
 
