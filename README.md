@@ -41,7 +41,7 @@ The older root-level Python launcher files were removed to avoid maintaining a s
 | NanoDevice add-ons | `NanoDevice GUI -> Add-ons` | Installs external device ZIPs and reloads trusted local plugins |
 | Function manuals | `NanoDevice GUI -> select Function -> Manual` | Opens the selected function's illustrated offline HTML manual |
 | NanoRouting GUI | `Tools -> NanoDevice -> NanoRouting GUI` | Opens the routing-focused GUI for direct path / bundle generation |
-| NanoMark GUI | `Tools -> NanoMark -> NanoMark GUI` | Opens the mark toolkit for EBL writefield marks, general mark arrays, and CV mark arrays |
+| NanoMark GUI | `Tools -> NanoMark -> NanoMark GUI` | Opens EBL/CV marks plus metal-routed circle, square, hexagon, and line metrology arrays with M1-M5 size thresholds |
 | PDK tooling | `lymtoolkit/pdk/` | Keeps technology files, layers, examples, and registration macros together |
 | Python modules | `components/`, `utils/` | Reuse generators and helpers in custom scripts or lab automation |
 | Grayscale patterns | `components/greyscale/` | Generates grayscale lithography assets and image-derived structures |

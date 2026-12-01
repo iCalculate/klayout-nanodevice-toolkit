@@ -5,8 +5,8 @@ from dataclasses import dataclass
 import xml.etree.ElementTree as ET
 
 import pya
-from PyQt5.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QTimer, pyqtSignal
-from PyQt5.QtGui import QColor, QBrush, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap
+from PyQt5.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QTimer, QUrl, pyqtSignal
+from PyQt5.QtGui import QColor, QBrush, QDesktopServices, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PyQt5.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -64,6 +64,8 @@ from components.markarray import (
     build_text_pattern_array_layout,
     build_writefield_mark_layout,
 )
+from components.nano_pattern_array import build_nano_pattern_array_layout
+from utils.mark_array_basis import annotation_reference_points, basis_from_points, fill_active_lattice
 
 
 def _discover_layer_map_path():
@@ -79,6 +81,11 @@ def _discover_layer_map_path():
 
 
 LAYER_MAP_PATH = _discover_layer_map_path()
+
+
+def _current_layout_view():
+    current = pya.LayoutView.current
+    return current() if callable(current) else current
 
 
 @dataclass
@@ -270,6 +277,7 @@ def _serialize_values(values):
 
 def _draw_layout_preview(scene, layout, top_cell, visible_layer_keys, tool_spec):
     dbu = layout.dbu
+    hierarchical = not top_cell.is_leaf()
     for preview_key, _label in tool_spec.preview_layers:
         if not visible_layer_keys.get(preview_key, True):
             continue
@@ -278,9 +286,17 @@ def _draw_layout_preview(scene, layout, top_cell, visible_layer_keys, tool_spec)
             continue
         layer_tuple = tool_spec._current_values[param_key]
         layer_index = layout.find_layer(int(layer_tuple[0]), int(layer_tuple[1]))
-        if layer_index < 0:
+        if layer_index is None or layer_index < 0:
             continue
         pen, brush = _preview_style(layer_tuple, preview_key)
+        if hierarchical:
+            # Expand hierarchy only for display. The actual layout and final
+            # insertion retain CellInstArray references.
+            region = pya.Region(top_cell.begin_shapes_rec(layer_index))
+            for polygon in region.each():
+                for path in _polygon_to_paths(polygon, dbu):
+                    scene.addPath(path, pen, brush)
+            continue
         for shape in top_cell.shapes(layer_index).each():
             for path in _shape_to_paths(shape, dbu):
                 scene.addPath(path, pen, brush)
@@ -288,6 +304,15 @@ def _draw_layout_preview(scene, layout, top_cell, visible_layer_keys, tool_spec)
 
 def _insert_layout_into_active_cell(target_layout, target_cell, source_layout, source_top):
     """Copy generated preview layout geometry into the user's active cell."""
+    if not source_top.is_leaf():
+        # Full cell/layer mappings preserve child cells and CellInstArray
+        # repetition rather than flattening every array element into polygons.
+        cell_mapping = pya.CellMapping()
+        cell_mapping.for_single_cell_full(target_cell, source_top)
+        layer_mapping = pya.LayerMapping()
+        layer_mapping.create_full(target_layout, source_layout)
+        target_layout.copy_tree_shapes(source_layout, cell_mapping, layer_mapping)
+        return
     for layer_index in source_layout.layer_indices():
         info = source_layout.get_info(layer_index)
         dest_layer = target_layout.layer(int(info.layer), int(info.datatype))
@@ -384,6 +409,19 @@ def _generate_mark_array(values):
 
 def _cv_mark_array_values(values):
     return {
+        "array_mode": values.get("array_mode", "pitch"),
+        "origin": (values.get("origin_x", 0.0), values.get("origin_y", 0.0)),
+        "col_vector": (values.get("col_vec_x", 500.0), values.get("col_vec_y", 0.0)),
+        "row_vector": (values.get("row_vec_x", 0.0), values.get("row_vec_y", 500.0)),
+        "col_count": values.get("col_count", 16),
+        "row_count": values.get("row_count", 16),
+        "include_guides": values.get("include_guides", True),
+        "include_info": values.get("include_info", True),
+        "basis_extent": values.get("basis_extent", "counts"),
+        "active_center": (values.get("active_center_x", 0.0), values.get("active_center_y", 0.0)),
+        "numbering_corner": values.get("numbering_corner", "top_left"),
+        "reference_col_intervals": values.get("reference_col_intervals", 1),
+        "reference_row_intervals": values.get("reference_row_intervals", 1),
         "sample_width": values["sample_width"],
         "sample_height": values["sample_height"],
         "active_width": values["active_width"],
@@ -416,6 +454,13 @@ def _cv_mark_array_values(values):
 
 def _generate_cv_mark_array(values):
     return build_cv_mark_array_layout(**_cv_mark_array_values(values))
+
+
+def _cv_active_records(values):
+    return fill_active_lattice((values["origin_x"], values["origin_y"]),
+        (values["col_vec_x"], values["col_vec_y"]), (values["row_vec_x"], values["row_vec_y"]),
+        (values["active_center_x"], values["active_center_y"]), values["active_width"], values["active_height"],
+        values["numbering_corner"], (values["reference_col_intervals"], values["reference_row_intervals"]))
 
 
 def _generate_writefield_array(values):
@@ -537,6 +582,25 @@ def _generate_text_pattern_array(values):
     return build_text_pattern_array_layout(**_text_pattern_array_values(values))
 
 
+def _nano_pattern_array_values(values):
+    keys = (
+        "center_x", "center_y", "feature_sizes", "edge_gaps", "layout_mode",
+        "quadrant_tl", "quadrant_tr", "quadrant_bl", "quadrant_br",
+        "pattern_family", "dot_shapes", "dot_lattice", "line_orientation",
+        "block_width", "block_height", "block_gap", "array_columns",
+        "pattern_padding", "label_band_height", "label_clearance",
+        "label_size", "label_mode", "enable_block_marks", "mark_size",
+        "mark_width", "threshold_m1", "threshold_m2", "threshold_m3",
+        "threshold_m4", "layer_m1", "layer_m2", "layer_m3", "layer_m4",
+        "layer_m5", "layer_labels", "layer_marks", "name",
+    )
+    return {key: values[key] for key in keys}
+
+
+def _generate_nano_pattern_array(values):
+    return build_nano_pattern_array_layout(**_nano_pattern_array_values(values))
+
+
 class PreviewView(QGraphicsView):
     """Shared NanoMark preview canvas with pan/zoom and scale bar support."""
 
@@ -630,11 +694,18 @@ class PreviewView(QGraphicsView):
         saved_center = self.mapToScene(self.viewport().rect().center())
         tool_changed = tool_spec.key != self._last_tool_key
         scene.clear()
+        self.last_error = None
         try:
             layout, top_cell = tool_spec.generator(values)
             tool_spec._current_values = values
             _draw_layout_preview(scene, layout, top_cell, visible_layers, tool_spec)
+            if tool_spec.key == "cv_mark_array" and values.get("array_mode") == "basis" and values.get("basis_extent") == "active":
+                rect = QRectF(values["active_center_x"] - values["active_width"]/2,
+                    -values["active_center_y"] - values["active_height"]/2,
+                    values["active_width"], values["active_height"])
+                scene.addRect(rect, QPen(QColor("#4ea8de"), 0, Qt.DashLine), QBrush(Qt.NoBrush))
         except Exception as exc:
+            self.last_error = str(exc)
             self._draw_preview_error(scene, str(exc))
         bounds = scene.itemsBoundingRect()
         if bounds.isNull():
@@ -764,6 +835,14 @@ def _mark_tool_icon(tool_key, side=64):
             stroke(ox, oy + 18, ox + 8, oy, guide, 2.2)
             stroke(ox + 8, oy, ox + 16, oy + 18, guide, 2.2)
             stroke(ox + 4, oy + 11, ox + 12, oy + 11, active, 1.7)
+    elif tool_key == "nano_pattern_array":
+        # Dot lattices and parallel-line gratings distributed across metals.
+        for x, y in ((12, 12), (20, 12), (12, 20), (20, 20)):
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QBrush(mark))
+            painter.drawEllipse(QPointF(x, y), 2.2, 2.2)
+        for y, color in ((36, guide), (42, active), (48, overlay), (54, mark)):
+            rect(33, y, 24, 2.5, color, 0.4)
     elif tool_key == "mark_array":
         # Default general cross array within sample and active boundaries.
         outline(5, 5, 54, 54, frame, 1.3)
@@ -905,6 +984,7 @@ class NanoMarkDialog(QDialog):
         self.layer_row.setContentsMargins(0, 0, 0, 0)
         self.layer_row.setSpacing(10)
         self.status_label = QLabel("Ready")
+        self.status_label.setWordWrap(True)
 
         self.preview_btn = QPushButton("Preview")
         self.preview_btn.clicked.connect(self._refit_preview)
@@ -914,6 +994,8 @@ class NanoMarkDialog(QDialog):
         self.import_btn.clicked.connect(self._import_config)
         self.export_btn = QPushButton("Export Config")
         self.export_btn.clicked.connect(self._export_config)
+        self.manual_btn = QPushButton("CV Recognition Manual")
+        self.manual_btn.clicked.connect(self._open_cv_manual)
         self.close_btn = QPushButton("Close")
         self.close_btn.clicked.connect(self.reject)
         for button in (self.preview_btn, self.insert_btn, self.import_btn, self.export_btn, self.close_btn):
@@ -956,6 +1038,7 @@ class NanoMarkDialog(QDialog):
         btns = QHBoxLayout()
         btns.addWidget(self.import_btn)
         btns.addWidget(self.export_btn)
+        btns.addWidget(self.manual_btn)
         btns.addStretch(1)
         btns.addWidget(self.preview_btn)
         btns.addWidget(self.insert_btn)
@@ -982,6 +1065,11 @@ class NanoMarkDialog(QDialog):
         self.preview._has_fitted_once = False
         tool = self._current_tool()
 
+        self.manual_btn.setVisible(tool.key == "cv_mark_array")
+        self.scroll.setFixedWidth(420 if tool.key == "cv_mark_array" else 320)
+        if tool.key == "cv_mark_array":
+            self._build_cv_reference_panel()
+
         groups = {}
         for param in tool.params:
             groups.setdefault(param.group, []).append(param)
@@ -999,6 +1087,111 @@ class NanoMarkDialog(QDialog):
         self.form_layout.addStretch(1)
         self._update_layer_controls(tool)
         QTimer.singleShot(0, self._refresh_preview)
+
+    def _open_cv_manual(self):
+        path = os.path.join(os.path.dirname(__file__), "manuals", "cv_mark_recognition.html")
+        if not QDesktopServices.openUrl(QUrl.fromLocalFile(path)):
+            self.status_label.setText(f"Open manual: {path}")
+
+    def _build_cv_reference_panel(self):
+        box = QGroupBox("GDS References / Three-Point Basis")
+        form = QFormLayout()
+        form.setRowWrapPolicy(QFormLayout.WrapLongRows)
+        hint = QLabel("O, A and B are mark centres. Load references, assign the three points, then Apply. Set the active area centre and X/Y size to fill it with marks.")
+        hint.setWordWrap(True)
+        form.addRow(hint)
+        selected = QPushButton("Load Selected")
+        selected.clicked.connect(lambda: self._load_cv_references(False))
+        all_rulers = QPushButton("Load All Rulers")
+        all_rulers.clicked.connect(lambda: self._load_cv_references(True))
+        form.addRow(selected)
+        form.addRow(all_rulers)
+        self.reference_combos = [QComboBox() for _ in range(3)]
+        for label, combo in zip(("O: Origin", "A: Column reference", "B: Row reference"), self.reference_combos):
+            combo.setMinimumContentsLength(10)
+            combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            form.addRow(label, combo)
+        apply_btn = QPushButton("Apply O / A / B")
+        apply_btn.clicked.connect(self._apply_cv_references)
+        form.addRow(apply_btn)
+        self.coverage_label = QLabel("Set the active area to contain all three reference mark centres.")
+        self.coverage_label.setWordWrap(True)
+        form.addRow(self.coverage_label)
+        box.setLayout(form)
+        self.form_layout.addWidget(box)
+        self._reference_target = None
+
+    def _load_cv_references(self, all_rulers=False):
+        try:
+            view = _current_layout_view()
+            if view is None:
+                raise ValueError("Open a GDS layout first.")
+            cv = view.active_cellview()
+            if cv is None or cv.cell is None:
+                raise ValueError("Open an active cell first.")
+            inverse = cv.context_dtrans().inverted()
+            annotations = list(view.each_annotation() if all_rulers else view.each_annotation_selected())
+            candidates = []
+            def add(label, xy, transform=inverse):
+                point = transform * pya.DPoint(*xy)
+                xy = (float(point.x), float(point.y))
+                if not any(abs(xy[0] - p[0]) < 1e-8 and abs(xy[1] - p[1]) < 1e-8 for _, p in candidates):
+                    candidates.append((label, xy))
+            for index, annotation in enumerate(annotations):
+                for label, xy in annotation_reference_points(annotation, pya.Annotation.OutlineBox):
+                    add(f"Ruler {index + 1} {label}", xy)
+            if not all_rulers:
+                for index, obj in enumerate(view.each_object_selected()):
+                    if obj.cv_index != view.active_cellview_index:
+                        continue
+                    if not obj.is_cell_inst() and obj.shape.is_box():
+                        bounds = obj.shape.dbbox()
+                        for label, point in (("BL", bounds.p1), ("BR", pya.DPoint(bounds.right, bounds.bottom)),
+                                             ("TL", pya.DPoint(bounds.left, bounds.top)), ("TR", bounds.p2)):
+                            # Object paths already map into the active cell, unlike view annotations.
+                            add(f"Box {index + 1} {label}", (point.x, point.y), obj.dtrans())
+            if len(candidates) < 3:
+                raise ValueError("Need at least 3 distinct points: select three ruler crosses, one box, or a multi-ruler with three vertices.")
+            for role, combo in enumerate(self.reference_combos):
+                combo.clear()
+                for label, xy in candidates:
+                    combo.addItem(f"{label}: ({xy[0]:g}, {xy[1]:g})", xy)
+                combo.setCurrentIndex(role)
+            self._reference_target = (view, cv.layout(), cv.cell.cell_index(), cv.context_dtrans().to_s())
+            self.status_label.setText(f"Loaded {len(candidates)} points. Assign O / A / B and Apply; OA/OB intervals default to 1.")
+        except Exception as exc:
+            self.status_label.setText(f"Reference load failed: {exc}")
+
+    def _apply_cv_references(self):
+        try:
+            view = _current_layout_view()
+            if view is None or self._reference_target is None:
+                raise ValueError("Load references from the active view first.")
+            cv = view.active_cellview()
+            if (view, cv.layout(), cv.cell.cell_index(), cv.context_dtrans().to_s()) != self._reference_target:
+                raise ValueError("Active view/cell context changed. Reload references.")
+            points = [combo.currentData() for combo in self.reference_combos]
+            if any(p is None for p in points):
+                raise ValueError("Choose O, A and B first.")
+            origin, column, row = basis_from_points(*points,
+                self.controls["reference_col_intervals"].value(), self.controls["reference_row_intervals"].value())
+            updates = dict(zip(("origin_x", "origin_y", "col_vec_x", "col_vec_y", "row_vec_x", "row_vec_y"), (*origin, *column, *row)))
+            updates["array_mode"] = "basis"
+            updates["basis_extent"] = "active"
+            params = {p.key: p for p in self._current_tool().params}
+            for key, value in updates.items():
+                control = self.controls[key]
+                if isinstance(value, (int, float)) and not control.minimum() <= value <= control.maximum():
+                    raise ValueError(f"{key} exceeds the supported coordinate range.")
+            for key, value in updates.items():
+                self.controls[key].blockSignals(True)
+                self._set_control_value(params[key], value)
+                self.controls[key].blockSignals(False)
+            self._refresh_preview()
+            if not self.preview.last_error:
+                self.status_label.setText("Reference marks applied. Adjust Active Area Center / Width / Height, then Insert.")
+        except Exception as exc:
+            self.status_label.setText(f"Reference apply failed: {exc}")
 
     def _make_control(self, param):
         if param.kind == "string":
@@ -1084,7 +1277,7 @@ class NanoMarkDialog(QDialog):
     def _available_layers(self, default_value):
         layers = []
         seen = set()
-        lv = pya.LayoutView.current()
+        lv = _current_layout_view()
         if lv is not None:
             cv = lv.active_cellview()
             if cv is not None and cv.layout() is not None:
@@ -1141,6 +1334,27 @@ class NanoMarkDialog(QDialog):
             self._set_param_enabled(param.key, True)
 
         if tool.key != "custom_global_mark":
+            if tool.key == "nano_pattern_array":
+                values = self._values()
+                quadrant_mode = str(values.get("layout_mode", "quadrants")).lower() == "quadrants"
+                for key in ("quadrant_tl", "quadrant_tr", "quadrant_bl", "quadrant_br"):
+                    self._set_param_enabled(key, quadrant_mode)
+                for key in ("pattern_family", "dot_shapes", "dot_lattice", "line_orientation", "array_columns"):
+                    self._set_param_enabled(key, not quadrant_mode)
+                family = str(values.get("pattern_family", "both")).lower()
+                dot_shapes = str(values.get("dot_shapes", "all")).lower()
+                if not quadrant_mode:
+                    self._set_param_enabled("dot_shapes", family in ("both", "dots"))
+                    self._set_param_enabled("dot_lattice", family in ("both", "dots") and dot_shapes in ("all", "circle"))
+                    self._set_param_enabled("line_orientation", family in ("both", "lines"))
+                label_mode = str(values.get("label_mode", "same_metal")).lower()
+                for key in ("label_size", "label_band_height", "label_clearance"):
+                    self._set_param_enabled(key, label_mode != "off")
+                self._set_param_enabled("layer_labels", label_mode == "dedicated")
+                marks_enabled = bool(values.get("enable_block_marks", True))
+                for key in ("mark_size", "mark_width", "layer_marks"):
+                    self._set_param_enabled(key, marks_enabled)
+                return
             if tool.key == "raith_ebl_global_mark":
                 values = self._values()
                 show_corner_text = bool(values.get("enable_corner_text", True))
@@ -1148,6 +1362,16 @@ class NanoMarkDialog(QDialog):
                     self._set_param_enabled(key, show_corner_text)
             if tool.key == "cv_mark_array":
                 values = self._values()
+                basis_mode = values.get("array_mode", "pitch") == "basis"
+                fill_active = basis_mode and values.get("basis_extent", "active") == "active"
+                for key in ("basis_extent", "origin_x", "origin_y", "col_vec_x", "col_vec_y", "row_vec_x", "row_vec_y", "reference_col_intervals", "reference_row_intervals"):
+                    self._set_param_enabled(key, basis_mode)
+                for key in ("active_center_x", "active_center_y", "numbering_corner"):
+                    self._set_param_enabled(key, fill_active)
+                for key in ("col_count", "row_count"):
+                    self._set_param_enabled(key, basis_mode and not fill_active)
+                for key in ("mark_pitch_x", "mark_pitch_y"):
+                    self._set_param_enabled(key, not basis_mode)
                 is_bonecross = str(values.get("mark_type", "bonecross")).lower() == "bonecross"
                 for key in ("mark_fine_width", "mark_fine_ratio"):
                     self._set_param_enabled(key, is_bonecross)
@@ -1255,17 +1479,38 @@ class NanoMarkDialog(QDialog):
 
     def _config_payload(self):
         tool = self._current_tool()
-        return {
+        values = self._values()
+        payload = {
             "format": "nanomark-toolkit-config",
             "version": 1,
             "tool_key": tool.key,
             "tool_title": tool.title,
-            "values": _serialize_values(self._values()),
+            "values": _serialize_values(values),
         }
+        if tool.key == "cv_mark_array" and values.get("array_mode") == "basis" and values.get("basis_extent") == "active":
+            from utils.cv_mark_utils import CVMarkUtils
+            records = _cv_active_records(values)
+            nx, ny = max(r[0] for r in records)+1, max(r[1] for r in records)+1
+            encoding = CVMarkUtils.resolve_encoding(required_count=max(nx, ny), family=values["cv_family"], depth=values["cv_depth"])
+            capacity = CVMarkUtils.capacity(encoding)
+            if values["aruco_id_mode"] != "modulo" and max(nx, ny) > capacity:
+                raise ValueError("Selected dictionary cannot contain all array row/column IDs.")
+            payload["cv_grid"] = {"version": 1, "dictionary": CVMarkUtils.encoding_spec(encoding)["opencv_name"],
+                "columns": nx, "rows": ny, "numbering_corner": values["numbering_corner"],
+                "marks": [{"column_id": i % capacity, "row_id": j % capacity, "center_um": [x, y]} for i, j, x, y in records]}
+        return payload
 
     def _deserialize_values(self, tool, values):
         deserialized = {}
         params_by_key = {param.key: param for param in tool.params}
+        if tool.key == "cv_mark_array":
+            # A legacy pitch config must also reset an already-open basis form.
+            deserialized["array_mode"] = values.get("array_mode", "pitch")
+            deserialized["include_guides"] = values.get("include_guides", True)
+            deserialized["include_info"] = values.get("include_info", True)
+            deserialized["basis_extent"] = values.get("basis_extent", "counts")
+            for key in ("active_center_x", "active_center_y", "numbering_corner", "reference_col_intervals", "reference_row_intervals"):
+                deserialized[key] = values.get(key, params_by_key[key].default)
         for key, value in values.items():
             param = params_by_key.get(key)
             if param is None:
@@ -1299,8 +1544,9 @@ class NanoMarkDialog(QDialog):
         if not file_path:
             return
         try:
+            payload = self._config_payload()
             with open(file_path, "w", encoding="utf-8") as handle:
-                json.dump(self._config_payload(), handle, indent=2, ensure_ascii=False)
+                json.dump(payload, handle, indent=2, ensure_ascii=False)
         except Exception as exc:
             QMessageBox.critical(self, "Export Failed", str(exc))
             return
@@ -1345,7 +1591,19 @@ class NanoMarkDialog(QDialog):
         tool = self._current_tool()
         try:
             self._apply_dynamic_param_states()
+            if tool.key == "nano_pattern_array":
+                # Full-resolution sweeps can contain >100k polygons. Avoid
+                # rebuilding on every keystroke; Preview remains explicit.
+                self.preview.scene().clear()
+                hint = self.preview.scene().addText("Parameters ready - click Preview to generate")
+                hint.setDefaultTextColor(QColor("#d9d9d9"))
+                hint.setPos(-135.0, -10.0)
+                self.status_label.setText("Parameters changed - click Preview")
+                return
             self.preview.draw_mark_preview(tool, self._values(), self._layer_visibility(), preserve_view=True)
+            if self.preview.last_error:
+                raise ValueError(self.preview.last_error)
+            self._update_cv_coverage()
             self.status_label.setText("Preview updated")
         except Exception as exc:
             self.status_label.setText(f"Preview failed: {exc}")
@@ -1354,12 +1612,30 @@ class NanoMarkDialog(QDialog):
         tool = self._current_tool()
         try:
             self.preview.draw_mark_preview(tool, self._values(), self._layer_visibility(), preserve_view=False)
+            if self.preview.last_error:
+                raise ValueError(self.preview.last_error)
+            self._update_cv_coverage()
             self.status_label.setText("Preview refit")
         except Exception as exc:
             self.status_label.setText(f"Preview failed: {exc}")
 
+    def _update_cv_coverage(self):
+        if self._current_tool().key != "cv_mark_array":
+            return
+        values = self._values()
+        if values.get("array_mode") != "basis" or values.get("basis_extent") != "active":
+            self.coverage_label.setText("Select Three-point basis and Fill Active Area to fill around the reference marks.")
+            return
+        records = _cv_active_records(values)
+        nx, ny = max(r[0] for r in records)+1, max(r[1] for r in records)+1
+        for key, count in (("col_count", nx), ("row_count", ny)):
+            self.controls[key].blockSignals(True)
+            self.controls[key].setValue(count)
+            self.controls[key].blockSignals(False)
+        self.coverage_label.setText(f"{len(records)} marks; {ny} rows; up to {nx} columns. O, A and B are included. Mark centres on the area boundary are included.")
+
     def _insert_tool(self):
-        lv = pya.LayoutView.current()
+        lv = _current_layout_view()
         if lv is None:
             QMessageBox.warning(self, "No View", "Open a layout first.")
             return
@@ -1633,6 +1909,63 @@ TEXT_PATTERN_ARRAY_TOOL = ToolSpec(
 )
 
 
+NANO_PATTERN_ARRAY_TOOL = ToolSpec(
+    key="nano_pattern_array",
+    title="Nano Metal Shape / Line Arrays",
+    generator=_generate_nano_pattern_array,
+    preview_layers=[
+        ("metal1", "Metal 1"), ("metal2", "Metal 2"),
+        ("metal3", "Metal 3"), ("metal4", "Metal 4"),
+        ("metal5", "Metal 5"), ("labels", "Dedicated Labels"),
+        ("marks", "Block Marks"),
+    ],
+    layer_mapping={
+        "metal1": "layer_m1", "metal2": "layer_m2", "metal3": "layer_m3",
+        "metal4": "layer_m4", "metal5": "layer_m5",
+        "labels": "layer_labels", "marks": "layer_marks",
+    },
+    params=[
+        ParameterSpec("center_x", "Array Center X", "Layout", 0.0, minimum=-1000000.0, maximum=1000000.0, suffix=" um"),
+        ParameterSpec("center_y", "Array Center Y", "Layout", 0.0, minimum=-1000000.0, maximum=1000000.0, suffix=" um"),
+        ParameterSpec("block_width", "Block Pitch X", "Layout", 437.5, minimum=20.0, maximum=100000.0, suffix=" um"),
+        ParameterSpec("block_height", "Block Pitch Y", "Layout", 437.5, minimum=20.0, maximum=100000.0, suffix=" um"),
+        ParameterSpec("block_gap", "Clear Gap Between Blocks", "Layout", 50.0, minimum=0.0, maximum=10000.0, suffix=" um"),
+        ParameterSpec("array_columns", "Blocks per Row", "Layout", 16, kind="int", minimum=1, maximum=1000),
+        ParameterSpec("feature_sizes", "Feature Sizes CSV", "Sweep", "2,3,5,8,12,20,30,50", kind="string", tooltip="Circle diameter, square side, hexagon flat-to-flat, diamond/cross span, or line width in um."),
+        ParameterSpec("edge_gaps", "Edge Gaps CSV", "Sweep", "2,3,5,8,12,20,30,50", kind="string", tooltip="Edge-to-edge dot gap or clear line spacing in um."),
+        ParameterSpec("layout_mode", "Distribution Mode", "Quadrants", "quadrants", kind="choice", choices=[("Four Configurable Quadrants", "quadrants"), ("Automatic Sweep Grid", "sweep_grid")]),
+        ParameterSpec("quadrant_tl", "Top Left", "Quadrants", "circle_orthogonal", kind="choice", choices=[("Circle - Orthogonal", "circle_orthogonal"), ("Circle - Hexagonal", "circle_hexagonal"), ("Square - Orthogonal", "square_orthogonal"), ("Regular Hexagon - Hexagonal", "hexagon_hexagonal"), ("Horizontal Lines", "line_horizontal"), ("Vertical Lines", "line_vertical"), ("Diamond - Orthogonal", "diamond_orthogonal"), ("Cross - Orthogonal", "cross_orthogonal")]),
+        ParameterSpec("quadrant_tr", "Top Right", "Quadrants", "square_orthogonal", kind="choice", choices=[("Circle - Orthogonal", "circle_orthogonal"), ("Circle - Hexagonal", "circle_hexagonal"), ("Square - Orthogonal", "square_orthogonal"), ("Regular Hexagon - Hexagonal", "hexagon_hexagonal"), ("Horizontal Lines", "line_horizontal"), ("Vertical Lines", "line_vertical"), ("Diamond - Orthogonal", "diamond_orthogonal"), ("Cross - Orthogonal", "cross_orthogonal")]),
+        ParameterSpec("quadrant_bl", "Bottom Left", "Quadrants", "circle_hexagonal", kind="choice", choices=[("Circle - Orthogonal", "circle_orthogonal"), ("Circle - Hexagonal", "circle_hexagonal"), ("Square - Orthogonal", "square_orthogonal"), ("Regular Hexagon - Hexagonal", "hexagon_hexagonal"), ("Horizontal Lines", "line_horizontal"), ("Vertical Lines", "line_vertical"), ("Diamond - Orthogonal", "diamond_orthogonal"), ("Cross - Orthogonal", "cross_orthogonal")]),
+        ParameterSpec("quadrant_br", "Bottom Right", "Quadrants", "hexagon_hexagonal", kind="choice", choices=[("Circle - Orthogonal", "circle_orthogonal"), ("Circle - Hexagonal", "circle_hexagonal"), ("Square - Orthogonal", "square_orthogonal"), ("Regular Hexagon - Hexagonal", "hexagon_hexagonal"), ("Horizontal Lines", "line_horizontal"), ("Vertical Lines", "line_vertical"), ("Diamond - Orthogonal", "diamond_orthogonal"), ("Cross - Orthogonal", "cross_orthogonal")]),
+        ParameterSpec("pattern_family", "Pattern Family", "Patterns", "dots", kind="choice", choices=[("Shape Arrays", "dots"), ("Lines", "lines"), ("Shape Arrays + Lines", "both")]),
+        ParameterSpec("dot_shapes", "Shape Geometry", "Patterns", "all", kind="choice", choices=[("Circle + Square + Hexagon", "all"), ("Circle", "circle"), ("Square", "square"), ("Regular Hexagon", "hexagon")]),
+        ParameterSpec("dot_lattice", "Circle Lattice", "Patterns", "both", kind="choice", choices=[("Orthogonal + Hex", "both"), ("Orthogonal", "orthogonal"), ("Hexagonal", "hexagonal")]),
+        ParameterSpec("line_orientation", "Line Orientation", "Patterns", "both", kind="choice", choices=[("Horizontal + Vertical", "both"), ("Horizontal", "horizontal"), ("Vertical", "vertical")]),
+        ParameterSpec("pattern_padding", "Pattern Edge Padding", "Clearance", 12.0, minimum=0.0, maximum=10000.0, suffix=" um"),
+        ParameterSpec("label_band_height", "Reserved Label Band", "Clearance", 52.0, minimum=1.0, maximum=10000.0, suffix=" um"),
+        ParameterSpec("label_clearance", "Label-to-Pattern Gap", "Clearance", 8.0, minimum=0.0, maximum=10000.0, suffix=" um"),
+        ParameterSpec("label_size", "Preferred Label Size", "Labels", 17.0, minimum=0.1, maximum=1000.0, suffix=" um", tooltip="Automatically reduced if needed to fit inside the reserved label band."),
+        ParameterSpec("label_mode", "Label Layer Mode", "Labels", "dedicated", kind="choice", choices=[("Selected Label Layer", "dedicated"), ("Same Metal as Pattern", "same_metal"), ("Off", "off")]),
+        ParameterSpec("enable_block_marks", "Shared Corner Marks", "Marks", True, kind="bool"),
+        ParameterSpec("mark_size", "Cross Mark Size", "Marks", 40.0, minimum=0.1, maximum=10000.0, suffix=" um"),
+        ParameterSpec("mark_width", "Cross Mark Width", "Marks", 5.0, minimum=0.01, maximum=1000.0, suffix=" um"),
+        ParameterSpec("threshold_m1", "M1 Max Size", "Metal Thresholds", 2.0, minimum=0.001, maximum=10000.0, suffix=" um"),
+        ParameterSpec("threshold_m2", "M2 Max Size", "Metal Thresholds", 3.0, minimum=0.001, maximum=10000.0, suffix=" um"),
+        ParameterSpec("threshold_m3", "M3 Max Size", "Metal Thresholds", 5.0, minimum=0.001, maximum=10000.0, suffix=" um"),
+        ParameterSpec("threshold_m4", "M4 Max Size", "Metal Thresholds", 10.0, minimum=0.001, maximum=10000.0, suffix=" um"),
+        ParameterSpec("layer_m1", "Metal 1 Layer", "Metal Layers", (31, 0), kind="layer_choice"),
+        ParameterSpec("layer_m2", "Metal 2 Layer", "Metal Layers", (33, 0), kind="layer_choice"),
+        ParameterSpec("layer_m3", "Metal 3 Layer", "Metal Layers", (35, 0), kind="layer_choice"),
+        ParameterSpec("layer_m4", "Metal 4 Layer", "Metal Layers", (37, 0), kind="layer_choice"),
+        ParameterSpec("layer_m5", "Metal 5 Layer", "Metal Layers", (39, 0), kind="layer_choice"),
+        ParameterSpec("layer_labels", "Label Layer", "Other Layers", (3, 0), kind="layer_choice", tooltip="Defaults to the same 3/0 layer as shared marks; it remains independently selectable."),
+        ParameterSpec("layer_marks", "Shared Mark Layer", "Other Layers", (3, 0), kind="layer_choice"),
+        ParameterSpec("name", "Cell Name", "Output", "nano_metal_pattern_array", kind="string"),
+    ],
+)
+
+
 MARK_ARRAY_TOOL = ToolSpec(
     key="mark_array",
     title="General Mark Array",
@@ -1689,10 +2022,27 @@ CV_MARK_ARRAY_TOOL = ToolSpec(
         "mark": "layer_mark",
     },
     params=[
+        ParameterSpec("array_mode", "Array Mode", "Placement", "pitch", kind="choice", choices=[("Pitch / centred", "pitch"), ("Three-point basis", "basis")]),
+        ParameterSpec("basis_extent", "Basis Coverage", "Placement", "active", kind="choice", choices=[("Fill Active Area", "active"), ("Fixed Counts (Legacy)", "counts")]),
+        ParameterSpec("active_center_x", "Active Center X", "Active Area", 0.0, decimals=6, suffix=" um"),
+        ParameterSpec("active_center_y", "Active Center Y", "Active Area", 0.0, decimals=6, suffix=" um"),
+        ParameterSpec("active_width", "Active Width (X)", "Active Area", 8000.0, minimum=1.0, maximum=100000.0, suffix=" um"),
+        ParameterSpec("active_height", "Active Height (Y)", "Active Area", 8000.0, minimum=1.0, maximum=100000.0, suffix=" um"),
+        ParameterSpec("numbering_corner", "Numbering Corner", "Active Area", "top_left", kind="choice", choices=[("Top Left", "top_left"), ("Top Right", "top_right"), ("Bottom Left", "bottom_left"), ("Bottom Right", "bottom_right")], tooltip="Number the actual generated rows and marks from this corner. Display Index Base defaults to 1."),
+        ParameterSpec("reference_col_intervals", "OA Reference Intervals", "Array Basis", 1, kind="int", minimum=1, maximum=100000),
+        ParameterSpec("reference_row_intervals", "OB Reference Intervals", "Array Basis", 1, kind="int", minimum=1, maximum=100000),
+        ParameterSpec("origin_x", "Origin X", "Array Basis", 0.0, decimals=6, suffix=" um"),
+        ParameterSpec("origin_y", "Origin Y", "Array Basis", 0.0, decimals=6, suffix=" um"),
+        ParameterSpec("col_vec_x", "Column Vector X", "Array Basis", 500.0, decimals=9, suffix=" um"),
+        ParameterSpec("col_vec_y", "Column Vector Y", "Array Basis", 0.0, decimals=9, suffix=" um"),
+        ParameterSpec("row_vec_x", "Row Vector X", "Array Basis", 0.0, decimals=9, suffix=" um"),
+        ParameterSpec("row_vec_y", "Row Vector Y", "Array Basis", 500.0, decimals=9, suffix=" um"),
+        ParameterSpec("col_count", "Columns", "Array Basis", 16, kind="int", minimum=1, maximum=10000),
+        ParameterSpec("row_count", "Rows", "Array Basis", 16, kind="int", minimum=1, maximum=10000),
+        ParameterSpec("include_guides", "Include Boundary Guides", "Layout", True, kind="bool", tooltip="Axis-aligned sample/active boundaries centred on the array. Disable for insertion into an existing GDS."),
+        ParameterSpec("include_info", "Include Info Text", "Layout", True, kind="bool", tooltip="Sample and dictionary summary text outside the active frame. Disable to insert marks only."),
         ParameterSpec("sample_width", "Sample Width", "Layout", 10000.0, minimum=1.0, maximum=100000.0, suffix=" um"),
         ParameterSpec("sample_height", "Sample Height", "Layout", 10000.0, minimum=1.0, maximum=100000.0, suffix=" um"),
-        ParameterSpec("active_width", "Active Width", "Layout", 8000.0, minimum=1.0, maximum=100000.0, suffix=" um"),
-        ParameterSpec("active_height", "Active Height", "Layout", 8000.0, minimum=1.0, maximum=100000.0, suffix=" um"),
         ParameterSpec("boundary_line_width", "Boundary Line Width", "Layout", 10.0, minimum=0.01, maximum=10000.0, suffix=" um"),
         ParameterSpec("mark_type", "Mark Type", "Mark", "bonecross", kind="choice", choices=[("cross", "cross"), ("bonecross", "bonecross"), ("chessboard", "chessboard")]),
         ParameterSpec("mark_size", "Mark Size", "Mark", 80.0, minimum=0.01, maximum=10000.0, suffix=" um"),
@@ -1842,7 +2192,7 @@ def launch_nanomark_dialog():
     # Keep a module-level reference so the Qt dialog remains alive after launch.
     global _dialog_ref
     if _dialog_ref is None:
-        _dialog_ref = NanoMarkDialog([WRITEFIELD_TOOL, CUSTOM_GLOBAL_MARK_TOOL, RAITH_EBL_GLOBAL_MARK_TOOL, TEXT_PATTERN_ARRAY_TOOL, MARK_ARRAY_TOOL, CV_MARK_ARRAY_TOOL])
+        _dialog_ref = NanoMarkDialog([WRITEFIELD_TOOL, CUSTOM_GLOBAL_MARK_TOOL, RAITH_EBL_GLOBAL_MARK_TOOL, NANO_PATTERN_ARRAY_TOOL, TEXT_PATTERN_ARRAY_TOOL, MARK_ARRAY_TOOL, CV_MARK_ARRAY_TOOL])
     _dialog_ref.show()
     _dialog_ref.raise_()
     _dialog_ref.activateWindow()

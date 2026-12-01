@@ -62,3 +62,10 @@ try:
     __all__.append('ResolutionTestPattern')
 except Exception:
     pass
+
+try:
+    from .nano_pattern_array import NanoPatternArrayBuilder, build_nano_pattern_array_layout
+
+    __all__.extend(['NanoPatternArrayBuilder', 'build_nano_pattern_array_layout'])
+except Exception:
+    pass

@@ -26,6 +26,7 @@ from utils.geometry import GeometryUtils
 from utils.mark_utils import MarkUtils
 from utils.text_utils import TextUtils
 from utils.cv_mark_utils import CVMarkUtils
+from utils.mark_array_basis import fill_active_lattice, lattice_point, validate_basis
 
 
 class MarkArrayBuilder:
@@ -1003,13 +1004,52 @@ class MarkArrayBuilder:
         info_text_size=60.0,
         info_text_offset=(20.0, 250.0),
         name="cv_mark_array_sample",
+        array_mode="pitch",
+        origin=(0.0, 0.0),
+        col_vector=(500.0, 0.0),
+        row_vector=(0.0, 500.0),
+        col_count=16,
+        row_count=16,
+        include_guides=True,
+        include_info=True,
+        basis_extent="counts",
+        active_center=(0.0, 0.0),
+        numbering_corner="top_left",
+        reference_col_intervals=1,
+        reference_row_intervals=1,
     ):
+        if array_mode not in ("pitch", "basis"):
+            raise ValueError("Array mode must be pitch or basis.")
+        if array_mode == "basis":
+            origin, col_vector, row_vector = validate_basis(origin, col_vector, row_vector)
+            if basis_extent == "active":
+                nx, ny = 1, 1  # Coverage, rather than requested counts, defines the grid.
+            else:
+                if any(int(n) != n or int(n) < 1 for n in (col_count, row_count)):
+                    raise ValueError("Row and column counts must be positive integers.")
+                nx, ny = int(col_count), int(row_count)
+        else:
+            nx = max(int(active_width // max(mark_pitch_x, self.layout.dbu)), 1)
+            ny = max(int(active_height // max(mark_pitch_y, self.layout.dbu)), 1)
+            origin = (-(nx - 1) * mark_pitch_x / 2.0, -(ny - 1) * mark_pitch_y / 2.0)
+            col_vector, row_vector = (mark_pitch_x, 0.0), (0.0, mark_pitch_y)
+        guide_center = lattice_point(origin, col_vector, row_vector, (nx - 1) / 2.0, (ny - 1) / 2.0)
+        if array_mode == "basis" and basis_extent == "active":
+            positions = fill_active_lattice(origin, col_vector, row_vector, active_center,
+                active_width, active_height, numbering_corner,
+                (reference_col_intervals, reference_row_intervals))
+            nx = max(p[0] for p in positions) + 1
+            ny = max(p[1] for p in positions) + 1
+            guide_center = active_center
+        elif basis_extent in ("counts", "active"):
+            positions = [(i, j, *lattice_point(origin, col_vector, row_vector, i, j))
+                         for i in range(nx) for j in range(ny)]
+        else:
+            raise ValueError("Basis extent must be active or counts.")
         cell = self.layout.create_cell(str(name))
-        self._insert_shapes(cell, layer_mechanical, self._outline_rectangles(0.0, 0.0, sample_width, sample_height, boundary_line_width))
-        self._insert_shapes(cell, layer_active, self._outline_rectangles(0.0, 0.0, active_width, active_height, boundary_line_width))
-
-        nx = max(int(active_width // max(mark_pitch_x, self.layout.dbu)), 1)
-        ny = max(int(active_height // max(mark_pitch_y, self.layout.dbu)), 1)
+        if include_guides:
+            self._insert_shapes(cell, layer_mechanical, self._outline_rectangles(*guide_center, sample_width, sample_height, boundary_line_width))
+            self._insert_shapes(cell, layer_active, self._outline_rectangles(*guide_center, active_width, active_height, boundary_line_width))
         if cv_encoding and str(cv_encoding).lower() != "auto" and cv_family == "aruco4x4" and cv_depth == "auto":
             resolved_encoding = CVMarkUtils.resolve_encoding(cv_encoding, max(nx, ny))
         else:
@@ -1017,17 +1057,10 @@ class MarkArrayBuilder:
         if str(aruco_id_mode or "strict").lower() != "modulo":
             self._cv_marker_id(max(nx - 1, ny - 1), resolved_encoding, aruco_id_mode)
 
-        grid_width = (nx - 1) * mark_pitch_x
-        grid_height = (ny - 1) * mark_pitch_y
-        start_x = -grid_width / 2.0
-        start_y = -grid_height / 2.0
         quadrant_gap = max(float(quad_gap), 0.0)
         display_base = int(index_base)
 
-        for i in range(nx):
-            for j in range(ny):
-                x = start_x + i * mark_pitch_x
-                y = start_y + j * mark_pitch_y
+        for i, j, x, y in positions:
                 col_id = self._cv_marker_id(i, resolved_encoding, aruco_id_mode)
                 row_id = self._cv_marker_id(j, resolved_encoding, aruco_id_mode)
                 col_text = str(i + display_base)
@@ -1055,10 +1088,13 @@ class MarkArrayBuilder:
                     self._deplof_text(row_text, x + quadrant_gap, y - quadrant_gap, text_size, anchor="left_top", justify="left"),
                 )
 
-        tl_anchor = (-active_width / 2.0, active_height / 2.0)
+        if not include_info:
+            return self.layout, cell
+        tl_anchor = (guide_center[0] - active_width / 2.0, guide_center[1] + active_height / 2.0)
         de_um = (sample_width - active_width) / 2.0
         info_lines = [
-            f"CV:{CVMarkUtils.label(resolved_encoding)}, MP:{int(mark_pitch_x)}x{int(mark_pitch_y)}um",
+            (f"CV:{CVMarkUtils.label(resolved_encoding)}, MP:{int(mark_pitch_x)}x{int(mark_pitch_y)}um" if array_mode == "pitch" else
+             f"CV:{CVMarkUtils.label(resolved_encoding)}, C:({col_vector[0]:g},{col_vector[1]:g}), R:({row_vector[0]:g},{row_vector[1]:g})um"),
             f"M:{int(mark_size)}um, AA:{int(active_width)}um, DE:{int(round(de_um))}um",
         ]
         info_x = tl_anchor[0] + mark_size + info_text_offset[0]

@@ -32,6 +32,12 @@ Tools -> NanoDevice -> NanoRouting GUI
 Tools -> NanoMark -> NanoMark GUI
 ```
 
+CV-MarkArray 支持读取视口中的三个 ruler cross、box 或 multi-ruler 顶点，指定 O/A/B 和参考间隔数生成基向量阵列。三点都是必须包含的 mark 中心，按可设中心及 X/Y 尺寸的 active area 自动铺满，编号默认从生成阵列左上方的 (1,1) 开始，起始角可选。配置会保存完整 ID—坐标表。完整的编码、识别和坐标恢复协议参见 [CV mark 识别与三点阵列手册](../lymtoolkit/toolkit/nanomark-toolkit/manuals/cv_mark_recognition.md)，GUI 内可点击 **CV Recognition Manual** 打开离线图文版。
+
+NanoMark 中的 **Nano Metal Shape / Line Arrays** 可生成正交/六方圆形阵列、正交正方形阵列、六方正六边形阵列及水平/垂直线阵列，并按特征尺寸阈值自动分配到 M1-M5。标签使用独立保留带和自动缩放，避免覆盖计量结构。
+
+默认使用四象限模式，每个象限可独立选择圆形、正方形、正六边形、水平/垂直线、菱形或十字规则阵列。共享 Mark 和标签均默认位于 3/0，标签层仍可独立修改；默认 M1-M4 尺寸上限为 2、3、5、10 um，各局域阵列按完整周期数水平和垂直居中。
+
 ## 环境安装
 
 ```bash
